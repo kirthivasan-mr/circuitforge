@@ -1,0 +1,92 @@
+# CircuitForge
+
+**A PCB and schematic editor where you and your AI coding agents work on the same KiCad project.** Every change is checked with KiCad's own design rules before it is saved, and can be undone.
+
+Rust engine · native Windows app · KiCad 10 files · works with Claude, Codex, Cursor, Copilot, Antigravity, Gemini and any other MCP agent
+
+![CircuitForge workspace](docs/workspace.png)
+
+## What it does
+
+- **Edit schematics and boards.** Place, move and rotate parts on both sides. Tracks follow the parts. Draw tracks and vias, and edit saved ones.
+- **Work with AI agents.** Agents read the open project, propose changes and see why a change was refused. You can watch them work live.
+- **Route automatically.** A built-in Rust router with net classes, two or four layers and copper pours.
+- **Check before saving.** KiCad's DRC and ERC run on a copy first. New errors block the save. Nothing is overwritten by an unchecked change.
+- **View in 3D** and export a manufacturing ZIP with Gerbers, drill files and BOM.
+
+CircuitForge is in active development. Passing the checks does not prove that a design works or can be made. Review it before you order boards.
+
+## Install
+
+You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or 10.0.9](https://www.kicad.org/download/) with its standard libraries.
+
+1. Download `CircuitForge-Setup-0.4.1.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
+2. Restart those agents.
+3. Open CircuitForge and choose **New Project** or **Open Existing Project**.
+
+`CircuitForge-Windows.zip` is the portable version. Extract it and run `CircuitForge.exe`.
+
+## Connect your agents
+
+Click **Connect agents**, leave the ones you want ticked and click **Connect**. Then restart them. CircuitForge finds Antigravity, Claude Desktop, Claude Code, Codex, Cursor, GitHub Copilot in VS Code, Gemini CLI and Kiro. For any other agent open **Use an agent that is not listed** and copy the settings.
+
+- A yellow dot on the button means that an agent starts another copy of CircuitForge, such as an old version. Connect it again to update it.
+- Only the CircuitForge entry in an agent's settings changes. The earlier file is kept in `%LOCALAPPDATA%\CircuitForge\agent-settings-backup`.
+
+Then ask your agent something like *"Build a USB-C powered LED circuit in CircuitForge and route it."* See the [agent guide](docs/PHASE2.md) for the tools.
+
+## What is new
+
+**0.4.1**: one **Connect agents** button for all coding agents, also in setup.
+
+**0.4.0**: a faster 3D viewer with inner copper, vias by hand (press **V**), editing of saved tracks, tracks that follow moved parts, and parts on the back of the board.
+
+## Known limits
+
+- Parts cannot be flipped to the other side of the board. Parts with their own zones, text boxes, groups or dimensions can move but not rotate.
+- Tracks follow parts that you move, but not yet parts that an agent moves.
+- Nested and repeated schematic sheets have limited editing.
+- The desktop window is Windows only. The command line and MCP server have also run on Linux.
+
+## Build from source
+
+Install Rust, then:
+
+```powershell
+cargo build --release --locked
+cargo test --release --locked --workspace
+```
+
+The program is `target/release/circuitforge.exe`. The workflow tests also need KiCad 10, Chrome, Python 3.11 or later and `pip install playwright`. They keep their temporary projects in `.lab`:
+
+```powershell
+mkdir .lab
+python tests/mcp.py target/release/circuitforge.exe
+python tests/part_tracks_ui.py target/release/circuitforge.exe
+```
+
+To package a release, run `python tests/package.py target/release/circuitforge.exe` and then `python tests/installer.py` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
+
+| Folder | Contents |
+|---|---|
+| `core/` | KiCad file parsing, checks and board operations |
+| `src/` | App, MCP server, transactions, autorouter integration, agent setup |
+| `ui/` | Editor and 3D viewer |
+| `samples/` | Example projects |
+| `tests/` | Workflow tests and packaging |
+| `docs/` | Guides and design notes |
+
+## Documentation
+
+- [Workspace guide](docs/WORKSPACE.md): using the editor
+- [Agent guide](docs/PHASE2.md): MCP tools and the command line
+- [Project overview](docs/OVERVIEW.md): what works and what is planned
+- [Native router](docs/NATIVE-ROUTER.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [development log](docs/CIRCUITFORGE-HANDOFF.md)
+
+## Licence
+
+CircuitForge is free software under the [GNU General Public License](LICENSE), version 3 or any later version. It comes without any warranty.
+
+## Third-party material
+
+CircuitForge runs a separately installed KiCad and reads its libraries from your computer. It is not affiliated with the KiCad project. Notices for bundled components are in [THIRD-PARTY.txt](THIRD-PARTY.txt). The Tiny Tapeout sample has [its own licence](samples/TinyTapeout/LICENSE.txt).

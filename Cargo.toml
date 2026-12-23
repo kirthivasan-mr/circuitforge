@@ -1,0 +1,33 @@
+[workspace]
+members = ["core"]
+resolver = "3"
+
+[package]
+name = "circuitforge"
+edition = "2024"
+version = "0.4.1"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+circuitforge-core = { path = "core" }
+serde_json = "1"
+serde = {version="1",features=["derive"]}
+sha2 = "0.10"
+anyhow = "1"
+tempfile = "3"
+tiny_http = "0.12"
+getrandom = "0.4"
+
+# Native frameless workspace window (WebView2). See src/native.rs.
+[target.'cfg(windows)'.dependencies]
+wry = "0.53"
+tao = "0.34"
+
+[patch.crates-io]
+# Loads WebView2Loader.dll on demand so the CLI never needs it.
+webview2-com-sys = { path = "vendor/webview2-com-sys" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+

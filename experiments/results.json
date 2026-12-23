@@ -1,0 +1,329 @@
+{
+  "version": "10.0.8",
+  "runs": {
+    "base": {
+      "board": "0d26bf9b6d561e32cf610d428541d6433e60b45e1838f34f73467e25b9144814",
+      "seconds": 11.474,
+      "exit": 0,
+      "counts": {
+        "clearance": 8,
+        "shorting_items": 3,
+        "courtyards_overlap": 8,
+        "footprint_type_mismatch": 1,
+        "unconnected_items": 1
+      },
+      "connections": [
+        {
+          "description": "Missing connection between items",
+          "items": [
+            {
+              "description": "Track [Net-(C3-Pad1)] on F.Cu, length 4.0000 mm",
+              "pos": {
+                "x": 79.13,
+                "y": 55.5
+              },
+              "uuid": "213271c9-3786-4f85-96f2-53d0b576ddbf"
+            },
+            {
+              "description": "Track [Net-(C3-Pad1)] on F.Cu, length 1.7550 mm",
+              "pos": {
+                "x": 90.37,
+                "y": 59.5
+              },
+              "uuid": "0163e91e-444b-4594-8f93-dae6cbb5aa03"
+            }
+          ],
+          "severity": "error",
+          "type": "unconnected_items"
+        }
+      ],
+      "added": [],
+      "removed": []
+    },
+    "moved": {
+      "board": "2b1e70ee47a7c82dc2ef32e5a90348ff296d06d6e89fed8d5b5d54d098b050bc",
+      "seconds": 10.012,
+      "exit": 0,
+      "counts": {
+        "clearance": 8,
+        "shorting_items": 4,
+        "courtyards_overlap": 9,
+        "footprint_type_mismatch": 1,
+        "solder_mask_bridge": 1,
+        "unconnected_items": 2
+      },
+      "connections": [
+        {
+          "description": "Missing connection between items",
+          "items": [
+            {
+              "description": "Track [+1V8] on F.Cu, length 1.5400 mm",
+              "pos": {
+                "x": 149.725,
+                "y": 60.0
+              },
+              "uuid": "838f491a-0910-4e66-8e73-dc977edfdacd"
+            },
+            {
+              "description": "Pad 2 [+1V8] of C21 on F.Cu",
+              "pos": {
+                "x": 154.725,
+                "y": 60.0
+              },
+              "uuid": "41d21732-cb4d-45b8-aaf6-f423d7a71347"
+            }
+          ],
+          "severity": "error",
+          "type": "unconnected_items"
+        },
+        {
+          "description": "Missing connection between items",
+          "items": [
+            {
+              "description": "PTH pad S2 [Net-(C3-Pad1)] of J15",
+              "pos": {
+                "x": 79.13,
+                "y": 59.5
+              },
+              "uuid": "bf4483d7-9330-4bf6-bbe8-075a2e3b320f"
+            },
+            {
+              "description": "Track [Net-(C3-Pad1)] on F.Cu, length 4.0000 mm",
+              "pos": {
+                "x": 90.37,
+                "y": 59.5
+              },
+              "uuid": "0c1c1795-3102-4941-88c4-9c28c1ed84ac"
+            }
+          ],
+          "severity": "error",
+          "type": "unconnected_items"
+        }
+      ],
+      "added": [
+        [
+          "violations",
+          "shorting_items",
+          [
+            "41d21732-cb4d-45b8-aaf6-f423d7a71347",
+            "ad38ace5-d2c5-4d99-b36b-b5a5c52643a0"
+          ]
+        ],
+        [
+          "violations",
+          "courtyards_overlap",
+          [
+            "01085533-bb36-4c92-a765-6fd26d7dde65",
+            "67c9b4ea-4c11-46c9-891b-dcc540aa90d1"
+          ]
+        ],
+        [
+          "violations",
+          "solder_mask_bridge",
+          [
+            "41d21732-cb4d-45b8-aaf6-f423d7a71347",
+            "ad38ace5-d2c5-4d99-b36b-b5a5c52643a0"
+          ]
+        ],
+        [
+          "unconnected_items",
+          "unconnected_items",
+          [
+            "41d21732-cb4d-45b8-aaf6-f423d7a71347",
+            "838f491a-0910-4e66-8e73-dc977edfdacd"
+          ]
+        ],
+        [
+          "unconnected_items",
+          "unconnected_items",
+          [
+            "0c1c1795-3102-4941-88c4-9c28c1ed84ac",
+            "bf4483d7-9330-4bf6-bbe8-075a2e3b320f"
+          ]
+        ]
+      ],
+      "removed": [
+        [
+          "unconnected_items",
+          "unconnected_items",
+          [
+            "0163e91e-444b-4594-8f93-dae6cbb5aa03",
+            "213271c9-3786-4f85-96f2-53d0b576ddbf"
+          ]
+        ]
+      ]
+    },
+    "repeat": {
+      "board": "2b1e70ee47a7c82dc2ef32e5a90348ff296d06d6e89fed8d5b5d54d098b050bc",
+      "seconds": 13.275,
+      "exit": 0,
+      "counts": {
+        "clearance": 8,
+        "shorting_items": 4,
+        "courtyards_overlap": 9,
+        "footprint_type_mismatch": 1,
+        "solder_mask_bridge": 1,
+        "unconnected_items": 2
+      },
+      "same_bytes_different_keys": [
+        [
+          "unconnected_items",
+          "unconnected_items",
+          [
+            "0c1c1795-3102-4941-88c4-9c28c1ed84ac",
+            "bf4483d7-9330-4bf6-bbe8-075a2e3b320f"
+          ]
+        ],
+        [
+          "unconnected_items",
+          "unconnected_items",
+          [
+            "0163e91e-444b-4594-8f93-dae6cbb5aa03",
+            "213271c9-3786-4f85-96f2-53d0b576ddbf"
+          ]
+        ]
+      ],
+      "connections": [
+        {
+          "description": "Missing connection between items",
+          "items": [
+            {
+              "description": "Track [+1V8] on F.Cu, length 1.5400 mm",
+              "pos": {
+                "x": 149.725,
+                "y": 60.0
+              },
+              "uuid": "838f491a-0910-4e66-8e73-dc977edfdacd"
+            },
+            {
+              "description": "Pad 2 [+1V8] of C21 on F.Cu",
+              "pos": {
+                "x": 154.725,
+                "y": 60.0
+              },
+              "uuid": "41d21732-cb4d-45b8-aaf6-f423d7a71347"
+            }
+          ],
+          "severity": "error",
+          "type": "unconnected_items"
+        },
+        {
+          "description": "Missing connection between items",
+          "items": [
+            {
+              "description": "Track [Net-(C3-Pad1)] on F.Cu, length 4.0000 mm",
+              "pos": {
+                "x": 79.13,
+                "y": 55.5
+              },
+              "uuid": "213271c9-3786-4f85-96f2-53d0b576ddbf"
+            },
+            {
+              "description": "Track [Net-(C3-Pad1)] on F.Cu, length 1.7550 mm",
+              "pos": {
+                "x": 90.37,
+                "y": 59.5
+              },
+              "uuid": "0163e91e-444b-4594-8f93-dae6cbb5aa03"
+            }
+          ],
+          "severity": "error",
+          "type": "unconnected_items"
+        }
+      ],
+      "added": [
+        [
+          "violations",
+          "shorting_items",
+          [
+            "41d21732-cb4d-45b8-aaf6-f423d7a71347",
+            "ad38ace5-d2c5-4d99-b36b-b5a5c52643a0"
+          ]
+        ],
+        [
+          "violations",
+          "courtyards_overlap",
+          [
+            "01085533-bb36-4c92-a765-6fd26d7dde65",
+            "67c9b4ea-4c11-46c9-891b-dcc540aa90d1"
+          ]
+        ],
+        [
+          "violations",
+          "solder_mask_bridge",
+          [
+            "41d21732-cb4d-45b8-aaf6-f423d7a71347",
+            "ad38ace5-d2c5-4d99-b36b-b5a5c52643a0"
+          ]
+        ],
+        [
+          "unconnected_items",
+          "unconnected_items",
+          [
+            "41d21732-cb4d-45b8-aaf6-f423d7a71347",
+            "838f491a-0910-4e66-8e73-dc977edfdacd"
+          ]
+        ]
+      ],
+      "removed": []
+    },
+    "cancel": {
+      "board": "0d26bf9b6d561e32cf610d428541d6433e60b45e1838f34f73467e25b9144814",
+      "seconds": 10.058,
+      "exit": 0,
+      "counts": {
+        "clearance": 8,
+        "shorting_items": 3,
+        "courtyards_overlap": 8,
+        "footprint_type_mismatch": 1,
+        "unconnected_items": 1
+      },
+      "same_bytes_different_keys": [],
+      "connections": [
+        {
+          "description": "Missing connection between items",
+          "items": [
+            {
+              "description": "Track [Net-(C3-Pad1)] on F.Cu, length 4.0000 mm",
+              "pos": {
+                "x": 79.13,
+                "y": 55.5
+              },
+              "uuid": "213271c9-3786-4f85-96f2-53d0b576ddbf"
+            },
+            {
+              "description": "Track [Net-(C3-Pad1)] on F.Cu, length 1.7550 mm",
+              "pos": {
+                "x": 90.37,
+                "y": 59.5
+              },
+              "uuid": "0163e91e-444b-4594-8f93-dae6cbb5aa03"
+            }
+          ],
+          "severity": "error",
+          "type": "unconnected_items"
+        }
+      ],
+      "added": [],
+      "removed": []
+    },
+    "broken": {
+      "board": "27daf97b8378a837bf0b382eef1f4647568f0dbcc88b19bda93c41ce2654f394",
+      "seconds": 0.308,
+      "exit": 3,
+      "report": false
+    }
+  },
+  "inspection": {
+    "footprints": 309,
+    "pads": [
+      "[[Symbol('net'), 1, 'GND']]",
+      "[[Symbol('net'), 12, '+1V8']]"
+    ],
+    "pose": [
+      150.5,
+      60,
+      180
+    ]
+  }
+}

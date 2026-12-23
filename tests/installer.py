@@ -1,0 +1,143 @@
+"""Build the release and exercise identical setup tasks with isolated registration."""
+
+import json, os, re, subprocess, sys, tempfile, time, tomllib
+from pathlib import Path
+
+root = Path(tempfile.mkdtemp(dir=".lab")).resolve()
+print(root, flush=True)
+compiler = next(
+    p
+    for p in [
+        Path(os.environ.get("ISCC", "")),
+        *(
+            Path(os.environ.get(k, "")) / name / "ISCC.exe"
+            for k, name in [
+                ("LOCALAPPDATA", "Programs/Inno Setup 6"),
+                ("ProgramFiles(x86)", "Inno Setup 6"),
+                ("ProgramFiles", "Inno Setup 6"),
+            ]
+        ),
+    ]
+    if p.is_file()
+)
+if not Path("target/installer-samples").is_dir():
+    from package_samples import stage
+    stage()
+if "--no-build" not in sys.argv:
+    subprocess.run([compiler, "/Q", "installer/CircuitForge.iss"], check=True)
+setup = Path("CircuitForge-Setup-0.4.1.exe")
+assert setup.is_file()
+# Test-only setup disables uninstall registration and user WebView cleanup.
+subprocess.run(
+    [compiler, "/Q", "/DSmokeTest", f"/O{root}", "installer/CircuitForge.iss"],
+    check=True,
+)
+app = root / "Application Folder"
+exe = app / "CircuitForge.exe"
+for index, tasks in enumerate(
+    ["", "antigravity", "claude,codex", "antigravity,claude"]
+):
+    profile = root / f"Test Account {index}"
+    env = dict(
+        os.environ,
+        USERPROFILE=str(profile),
+        APPDATA=str(profile / "AppData/Roaming"),
+        LOCALAPPDATA=str(profile / "AppData/Local"),
+    )
+    paths = {
+        "antigravity": profile / ".gemini/config/mcp_config.json",
+        "claude": Path(env["APPDATA"]) / "Claude/claude_desktop_config.json",
+    }
+    original = {
+        "mcpServers": {
+            "other": {"command": "keep"},
+            "circuitforge": {"args": ["old", "mcp"]},
+        },
+        "theme": "dark",
+    }
+    for path in paths.values():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if index != 3:
+            path.write_text(json.dumps(original), encoding="utf-8-sig")
+    if index:
+        (profile / ".codex").mkdir()
+    subprocess.run(
+        [
+            root / setup.name,
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/CURRENTUSER",
+            "/NOICONS",
+            f"/TASKS={tasks}",
+            f"/DIR={app}",
+            f"/LOG={root / f'install{index}.log'}",
+        ],
+        check=True,
+        timeout=180,
+        env=env,
+    )
+    assert exe.read_bytes() == Path("CircuitForge.exe").read_bytes()
+    log = (root / f"install{index}.log").read_text(encoding="utf-8-sig")
+    offered = re.findall(r"Agent found: (\w+)", log)
+    assert offered == (["claude", "codex"] if index else ["claude"]), offered
+    for name, path in paths.items():
+        cfg = json.loads(path.read_text(encoding="utf-8-sig"))
+        if name not in tasks:
+            assert cfg == original
+            continue
+        assert cfg["mcpServers"]["circuitforge"] == dict(
+            command=str(exe), args=["mcp"]
+        ), cfg
+        if index != 3:
+            assert (
+                cfg["mcpServers"]["other"] == original["mcpServers"]["other"]
+                and cfg["theme"] == "dark"
+            )
+            assert any(
+                json.loads(p.read_text(encoding="utf-8-sig")) == original
+                for p in profile.rglob(f"agent-settings-backup/{name}-*.bak")
+            )
+    codex = profile / ".codex/config.toml"
+    assert codex.exists() == ("codex" in tasks)
+    if codex.exists():
+        table = tomllib.loads(codex.read_text())["mcp_servers"]["circuitforge"]
+        assert table == dict(command=str(exe), args=["mcp"]), table
+    print("PASS installation tasks", tasks or "none", flush=True)
+for sample in [
+    "Blank/Blank.kicad_pcb",
+    "Divider/Divider.kicad_sch",
+    "Probe/Probe.kicad_pcb",
+    "TinyTapeout/tinytapeout-demo.kicad_pcb",
+]:
+    assert (app / "samples" / sample).is_file()
+assert not any(
+    p.name == ".circuitforge" or p.suffix in (".lck", ".kicad_prl")
+    for p in app.rglob("*")
+)
+assert (app / "LICENSE").read_bytes() == Path("LICENSE").read_bytes()
+assert "three.js" in (app / "THIRD-PARTY.txt").read_text(encoding="utf8")
+bad = paths["claude"]
+bad.write_bytes(b"{bad")
+assert (
+    subprocess.run(
+        [exe, "--configure-mcp", "claude"], env=env, capture_output=True
+    ).returncode
+    != 0
+)
+assert bad.read_bytes() == b"{bad"
+subprocess.run([sys.executable, "tests/live_project.py", exe], check=True)
+subprocess.run(
+    [next(app.glob("unins*.exe")), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+    env=env,
+    check=True,
+    timeout=180,
+)
+for _ in range(50):
+    if not exe.exists():
+        break
+    time.sleep(0.2)
+assert not exe.exists()
+print(
+    "PASS packaged executable, malformed config protection, live workspace and uninstall"
+)

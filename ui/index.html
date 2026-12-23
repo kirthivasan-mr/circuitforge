@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CircuitForge • PCB editor</title>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          viewBox="0 0 32 32"
+          width="20"
+          fill="none"
+          stroke="#0d99ff"
+          stroke-width="3.5"
+          stroke-linejoin="round"
+        >
+          <path d="M28 5H11L4 12v14h8V15h8l5-5H11M12 21h11" />
+          <circle cx="26" cy="21" r="3" /></svg
+        >CircuitForge
+      </div>
+      <button id="open" data-i="folder">Open project</button><span class="slash">/</span
+      ><strong id="file">PCB editor</strong><small id="dirty"></small>
+      <div class="grow"></div>
+      <button id="follow" data-i="eye" title="Watch an MCP agent build this project live (view only)">Follow agent</button
+      ><button id="mcp" data-i="net" title="Let Claude, Codex, Cursor and other coding agents work on this project">Connect agents</button
+      ><button id="chat" data-i="spark">AI chat</button
+      ><button id="review" data-i="net" title="Review a CLI or MCP transaction">Agent review</button
+      ><button id="autoroute" title="Route an unrouted PCB locally in Rust" disabled>Autoroute</button
+      ><button id="check" data-i="shield" disabled>Run checks</button
+      ><button id="save" class="primary" data-i="export" disabled>Save project</button>
+      <div id="winctl" hidden>
+        <button id="winMin" title="Minimize" aria-label="Minimize"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.4"><path d="M2 7h10" /></svg></button
+        ><button id="winMax" title="Maximize" aria-label="Maximize"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path id="winMaxIcon" d="M2.5 2.5h9v9h-9z" /></svg></button
+        ><button id="winClose" title="Close CircuitForge" aria-label="Close"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.4"><path d="M3 3l8 8M11 3l-8 8" /></svg></button>
+      </div>
+    </header>
+    <main>
+      <aside class="left">
+        <div class="tabs">
+          <button id="components" class="active">Components</button><button id="nets">Nets</button>
+        </div>
+        <div id="sheetbar" hidden><select id="sheet" aria-label="Schematic sheet"></select></div>
+        <div class="search">
+          <span data-i="search"></span
+          ><input id="filter" placeholder="Find reference or value" autocomplete="off" /><kbd>/</kbd>
+        </div>
+        <div class="cap"><span id="group">Footprints</span><span id="count"></span></div>
+        <div id="list" class="grow"></div>
+        <section class="layers">
+          <div class="cap">Visible layers<button id="all">Show all</button></div>
+          <div id="layers"></div>
+        </section>
+      </aside>
+      <article>
+        <div class="tools workbar">
+          <div class="segment">
+            <button class="on" id="pcb" data-i="chip">PCB</button
+            ><button id="schematic" data-i="net">Schematic</button
+            ><button id="three" title="Inspect the saved board in 3D">3D</button>
+          </div>
+          <i></i>
+          <button id="library" data-i="book" title="Browse parts (A)">Library</button>
+          <button id="rotate" data-i="rotate" title="Rotate 90° (R)">Rotate</button>
+          <button id="route" data-i="trace" title="Route tracks (X) or wires (W)">
+            <span id="routeLabel">Route</span>
+          </button>
+          <div class="grow"></div>
+          <button
+            id="generate"
+            hidden
+            title="Create KiCad library footprints from the saved schematic"
+          >
+            Create layout
+          </button>
+          <button id="syncBoard" hidden title="Check the schematic and preview linked PCB changes">Update PCB</button>
+          <div id="traceSettings">
+            <select id="copper" aria-label="Routing layer">
+              <option>F.Cu</option>
+              <option>B.Cu</option></select
+            ><select id="width" aria-label="Track width">
+              <option value=".15">0.15 mm</option>
+              <option value=".25" selected>0.25 mm</option>
+              <option value=".35">0.35 mm</option>
+              <option value=".5">0.5 mm</option>
+              <option value="1">1 mm</option>
+            </select
+            ><select id="viaSize" aria-label="Via size" title="Diameter / drill of new vias">
+              <option value="">Via: net class</option>
+              <option value=".5/.25">Via 0.5 / 0.25</option>
+              <option value=".6/.3">Via 0.6 / 0.3</option>
+              <option value=".8/.4">Via 0.8 / 0.4</option>
+              <option value="1/.5">Via 1 / 0.5</option></select
+            ><button id="via" data-i="via" title="While routing: put a via at the next click and switch side. V puts it at the pointer." disabled>Via</button>
+            <label class="shoveToggle" title="Shove: when the track is finished, push other-net copper aside and reroute it, then run KiCad checks"><input type="checkbox" id="shove"> Shove</label>
+          </div>
+          <button id="delete" data-i="trash" title="Delete selection (Delete)" hidden></button>
+        </div>
+        <div class="tools">
+          <button id="select" data-i="cursor" class="on" title="Select and move (V)">Select</button
+          ><button id="pan" data-i="hand" title="Pan (H)">Pan</button><i></i>
+          <button id="undo" data-i="undo" title="Undo (Ctrl+Z)" disabled></button
+          ><button id="redo" data-i="redo" title="Redo (Ctrl+Y)" disabled></button><i></i>
+          <span data-i="grid"></span
+          ><select id="snap" aria-label="Snap grid">
+            <option value=".1">0.1 mm</option>
+            <option value=".25">0.25 mm</option>
+            <option value=".5">0.5 mm</option>
+            <option value="1">1 mm</option>
+            <option value=".001">Free</option>
+          </select>
+          <div class="grow"></div>
+          <button id="minus" data-i="minus" title="Zoom out"></button><span id="zoom">100%</span
+          ><button id="plus" data-i="plus" title="Zoom in"></button
+          ><button id="fit" data-i="fit" title="Fit board (F)"></button>
+        </div>
+        <div id="viewer" class="grow" hidden>
+          <div id="space"></div>
+          <div class="viewbar">
+            <span id="viewStatus" role="status"></span>
+            <div class="grow"></div>
+            <button id="viewParts" disabled aria-pressed="true" title="Show or hide component models">Parts</button
+            ><button id="viewInside" disabled aria-pressed="false" title="See through the board to the inner copper layers">See-through</button
+            ><button id="viewTop" disabled>Top</button
+            ><button id="viewBottom" disabled>Bottom</button
+            ><button id="viewFit" data-i="fit">Reset view</button>
+          </div>
+          <div id="viewNote">Saved PCB · Drag to orbit · Scroll to zoom · Right-drag to pan</div>
+        </div>
+        <div class="stage grow">
+          <canvas></canvas>
+          <div id="hint"></div>
+          <div id="followBadge" hidden><span class="pulse"></span><b>Following agent</b><span id="followState"></span></div>
+          <div id="followInfo" hidden>
+            <div id="feedWatch"></div>
+            <div id="feedBoard"></div>
+            <div class="note">Checked commits update this folder. History is stored in .circuitforge.</div>
+            <div id="feedOther" hidden><span id="feedOtherText"></span><button id="feedOpen">Open the project the agent is working on</button></div>
+          </div>
+          <div class="axes"><b>Y</b><span>X</span></div>
+          <div id="scale"></div>
+        </div>
+        <div class="bottom">
+          <div class="gutter gy" id="bottomGutter"></div>
+          <div class="tabs">
+            <button class="active" id="activity">Activity</button><button id="issues">Design checks</button
+            ><button id="erc" title="Check saved schematic in KiCad">ERC</button
+            ><button id="changes">Changes</button>
+            <div class="grow"></div>
+            <button id="expand" title="Resize panel" data-i="up"></button>
+          </div>
+          <div id="events"></div>
+        </div>
+      </article>
+      <aside class="right">
+        <div class="sectionTitle">
+          Inspector<button id="focus" data-i="target" title="Zoom to selection"></button>
+        </div>
+        <div id="info"></div>
+        <section id="valueField" hidden>
+          <div class="cap">Symbol value</div>
+          <form id="editValue"><input id="value" required maxlength="128" /><select id="componentUnit" aria-label="Value unit"><option value="">Auto</option></select><button>Set</button>
+            <output id="componentPreview" aria-live="polite"></output>
+            <details id="componentDetails"><summary>Properties</summary>
+              <label id="packageField">Footprint<select id="packageChoice"></select></label>
+              <small id="packageInfo"></small><div id="componentFields"></div></details>
+            <details id="bulkFields"><summary>Apply to more parts</summary>
+              <p>Checked parts receive only the fields you change. Select a matching part type for a shared footprint.</p>
+              <div id="bulkTargets"></div>
+            </details>
+          </form>
+        </section>
+        <section id="position">
+          <div class="cap">Position <span>mm</span></div>
+          <div class="fields">
+            <label>X<input id="x" type="number" step="0.1" /></label
+            ><label>Y<input id="y" type="number" step="0.1" /></label>
+          </div>
+          <button id="apply" data-i="move">Apply position</button>
+        </section>
+        <section id="pins"></section>
+        <div class="grow"></div>
+        <section class="review">
+          <button id="fabRules" title="Stage generic board minimums and finish">Fabrication profile…</button>
+          <button id="manufacture" data-i="export" title="Recheck an opened project export and generate local manufacturing files">Manufacturing ZIP</button>
+          <div id="result">Open a board to begin.</div>
+          <button id="reject" hidden>Reject agent proposal</button
+          ><button id="reset" disabled>Discard changes</button>
+        </section>
+      </aside>
+      <div class="gutter gx" id="leftGutter"></div>
+      <div class="gutter gx" id="rightGutter"></div>
+      <aside class="chatpane" hidden>
+        <div class="sectionTitle">
+          <span data-i="spark"> Design assistant</span
+          ><button id="hideChat" title="Back to inspector">×</button>
+        </div>
+        <div class="provider">
+          <select id="provider" aria-label="Chat provider">
+            <option value="offline">Offline commands</option>
+            <option value="model">AI model</option></select
+          ><button id="settings">Setup</button>
+        </div>
+        <div id="messages" class="grow" aria-live="polite"></div>
+        <div id="suggestions"></div>
+        <form id="send">
+          <textarea
+            rows="3"
+            maxlength="3000"
+            id="prompt"
+            aria-label="Message"
+            placeholder="Describe an edit…"
+          ></textarea
+          ><button class="primary" id="submit" title="Send (Enter)" data-i="send"></button>
+        </form>
+        <small class="privacy" id="privacy"></small>
+      </aside>
+    </main>
+    <footer>
+      <span class="dot"></span><span id="state">Loading board</span><i></i><span id="size"></span>
+      <div class="grow"></div>
+      <span id="coords"></span><i></i><span>mm</span>
+    </footer>
+    <dialog id="chooser">
+      <h2>Open project</h2>
+      <p>Choose a saved KiCad project with a matching PCB in its own folder.</p>
+      <button id="pick" data-i="folder">Open Existing Project</button>
+      <form id="loadpath">
+        <input id="path" placeholder="Full project, board or schematic path" /><button>Open</button>
+      </form>
+      <button id="blank" data-i="plus">New Project</button>
+      <form id="newProject" hidden>
+        <label>Project name<input id="projectName" required maxlength="96" placeholder="Demo" /></label>
+        <label>Parent folder<input id="projectParent" required /></label>
+        <button type="button" id="browseParent">Browse…</button>
+        <button class="primary">Create project</button>
+      </form>
+      <p id="openError" role="alert"></p>
+      <div id="projectActions" hidden><button id="reveal">Reveal in Explorer</button><button id="kicad">Open in KiCad</button><button id="upgradeCopy" hidden>Upgrade a copy to KiCad 10</button></div>
+      <button id="cancel">Cancel</button>
+    </dialog>
+    <dialog id="mcpDlg">
+      <h2>Connect my agents</h2>
+      <p>Tick the coding agents that should work on the project you have open here. It stays on this computer.</p>
+      <div id="agentList"></div>
+      <p id="connectionStatus" role="status"></p>
+      <details id="otherAgent">
+        <summary>Use an agent that is not listed</summary>
+        <p><small>Paste this into the agent's MCP server settings, then restart it.</small></p>
+        <textarea id="mcpJson" readonly rows="10" spellcheck="false" aria-label="MCP server settings"></textarea>
+        <button type="button" id="mcpCopy">Copy config</button>
+      </details>
+      <form id="mcpForm" method="dialog"><button type="button" id="connectAgents" class="primary">Connect</button><button id="mcpClose">Close</button></form>
+    </dialog>
+    <dialog id="agent">
+      <h2>Review agent proposal</h2>
+      <p>
+        Enter a preview transaction ID from CircuitForge CLI or MCP for this saved project. Review placements, copper
+        and KiCad findings before exporting.
+      </p>
+      <form id="lookup">
+        <input id="tx" placeholder="Transaction ID" required pattern="[a-fA-F0-9]{64}" /><button>Load</button>
+      </form>
+      <button id="dismiss">Cancel</button>
+    </dialog>
+    <dialog id="routeSetup">
+      <form id="routeForm">
+        <h2>Route PCB locally</h2>
+        <p>Existing tracks, arcs and vias stay fixed on or off the grid. Any closed board outline with cutouts is supported. Opening the proposal clears the undo history. All dimensions below are in mm.</p>
+        <p id="classSummary" class="classSummary"></p>
+        <div class="ruleFields">
+          <label>Copper layers<select id="stackCount"><option value="">Keep existing</option><option>4</option><option>6</option><option>8</option></select></label>
+          <label>Routing passes<input id="passCount" type="number" min="1" max="100" value="5" required></label>
+        </div>
+        <label class="ruleToggle"><input type="checkbox" id="pairOn"> Differential pair</label>
+        <fieldset id="pairFields" class="ruleFields" hidden disabled>
+          <label>Positive from<input id="posFrom" placeholder="U5.6" required></label>
+          <label>Positive to<input id="posTo" placeholder="U1.14" required></label>
+          <label>Negative from<input id="negFrom" placeholder="U5.4" required></label>
+          <label>Negative to<input id="negTo" placeholder="U1.13" required></label>
+          <label>Pair layer<select id="pairLayer"></select></label>
+          <label>Trace gap<input id="pairGap" type="number" step="any" min="0.01" value="0.25" required></label>
+          <label>Maximum skew<input id="maxSkew" type="number" step="any" min="0" value="0.05" required></label>
+          <label>Target length<input id="pairTarget" type="number" step="any" min="0.01" placeholder="Match longer leg"></label>
+        </fieldset>
+        <label class="ruleToggle"><input type="checkbox" id="lengthOn"> Tune a two-pad net</label>
+        <fieldset id="lengthFields" class="ruleFields" hidden disabled>
+          <label>Net name<input id="lengthNet" placeholder="/CC1" required></label>
+          <label>Target length<input id="lengthTarget" type="number" min="0.01" step="any" placeholder="14" required></label>
+          <label>Tolerance<input id="lengthTolerance" type="number" min="0" step="any" value="0.05" required></label>
+        </fieldset>
+        <label class="ruleToggle">Power planes<select id="planeMode"><option value="">None</option><option value="auto">Automatic: ground and busiest supply on inner layers</option><option value="list">Specify net and layer</option></select></label>
+        <fieldset id="planeFields" class="ruleFields" hidden disabled>
+          <label>Planes<input id="planeList" placeholder="GND:In1.Cu, +3V3:In2.Cu" required pattern="\s*[^:,]+:(B|In[1-6])\.Cu(\s*,\s*[^:,]+:(B|In[1-6])\.Cu)*\s*"></label>
+        </fieldset>
+        <p>Plane nets are fanned out to through vias and filled by KiCad. Existing inner-layer pours are kept as planes. Lengths follow trace centerlines and exclude via barrels. Check the stackup and impedance separately.</p>
+        <div class="ruleActions"><button type="button" id="routeCancel">Cancel</button><button id="routeStart" class="primary">Route and check</button></div>
+      </form>
+    </dialog>
+    <dialog id="fabSetup">
+      <h2>Fabrication profile</h2>
+      <p>Stage board minimums and a proposed finish. Existing stricter minimums stay in effect. Confirm these generic settings with your fabricator.</p>
+      <label>Profile <select id="profileName">
+        <option value="generic_2layer">2 layers · 0.20 mm track and gap · Lead-free HASL</option>
+        <option value="generic_4layer">4 layers · 0.15 mm track and gap · ENIG</option>
+      </select></label>
+      <p>Both use a 0.30 mm minimum drill, 0.15 mm via annular ring, 0.60 mm via diameter and 0.10 mm mask web. Four layers can expand an implicit two-layer starter board. Layers cannot be removed.</p>
+      <button id="profileCancel">Cancel</button>
+      <button id="profileStage" class="primary">Stage and check</button>
+    </dialog>
+    <dialog id="fabReceipt">
+      <h2>Manufacturing files exported</h2>
+      <p id="fabDetails"></p>
+      <p id="fabPath"></p>
+      <p id="fabSaved"></p>
+      <p>ERC and DRC do not establish electrical correctness or manufacturability. Review the plots, packages, assembly orientation, warnings and ignored checks with your fabricator.</p>
+      <button id="fabSave">Save a copy…</button> <button id="fabClose" class="primary">Done</button>
+    </dialog>
+    <dialog id="receipt">
+      <h2>Project copy exported</h2>
+      <p id="destination"></p>
+      <button id="reopen" class="primary">Open exported board</button
+      ><button id="close">Stay on original</button>
+    </dialog>
+    <dialog id="catalog">
+      <div class="sectionTitle">
+        <h2>Component library</h2>
+        <button id="closeLibrary">×</button>
+      </div>
+      <div class="search">
+        <span data-i="search"></span
+        ><input id="lookupPart" placeholder="Search symbols, values or footprints" />
+      </div>
+      <div class="tabs">
+        <button id="builtins" class="active">Built-ins</button><button id="kicadLib">KiCad</button><button id="used">Project</button
+        ><button id="footprints">Board</button><button id="installedPackages">Footprints</button><button id="showBom">Draft BOM</button>
+      </div>
+      <div id="libraryFilters">
+          <select id="valueKind" aria-label="Value kind"><option value="">All kinds</option><option>resistance</option><option>capacitance</option><option>inductance</option><option>frequency</option><option>voltage</option><option>current</option><option>text</option></select>
+          <input id="pinCount" type="number" min="0" placeholder="Pins" aria-label="Pin count">
+          <span id="matchCount" role="status"></span>
+          <button id="prevParts" aria-label="Previous page">Prev</button>
+          <button id="nextParts" aria-label="Next page">Next</button>
+        </div>
+        <div class="catalogBody">
+        <div id="results"></div>
+        <div id="detail"></div>
+      </div>
+    </dialog>
+    <dialog id="pcbChanges">
+        <div class="sectionTitle"><h2>Review PCB update</h2><button id="closeChanges">Close</button></div>
+        <p id="syncStatus"></p>
+        <table><thead><tr><th>Change</th><th>Reference</th><th>Before</th><th>After</th></tr></thead><tbody id="syncRows"></tbody></table>
+        <p>Existing tracks stay in place. Closing this preview keeps the checked draft. Save the project to keep the changes.</p>
+      </dialog>
+      <dialog id="draftBom">
+        <div class="sectionTitle"><h2>Draft bill of materials</h2><button id="closeBom">Close</button></div>
+        <p>Loaded sheets only. Excludes DNP and non-BOM symbols. Verify references and variants in the exported BOM.</p>
+        <table><thead><tr><th>Qty</th><th>References</th><th>Value</th><th>Footprint</th><th>MPN</th></tr></thead><tbody id="bomRows"></tbody></table>
+      </dialog>
+      <dialog id="config">
+      <h2>Design assistant</h2>
+      <p id="endpoint"></p>
+      <form id="connection" autocomplete="off">
+        <label
+          >Chat Completions URL<input
+            type="url"
+            id="modelUrl"
+            required
+            maxlength="1024"
+            placeholder="https://…/v1/chat/completions"
+        /></label>
+        <label
+          >Model ID<input id="modelName" required maxlength="200" placeholder="Model name on this server"
+        /></label>
+        <label
+          >API key · optional, kept in this window<input
+            type="password"
+            autocomplete="new-password"
+            id="modelKey"
+            maxlength="1024"
+        /></label>
+        <button class="primary">Use this model</button>
+      </form>
+      <button id="forgetProvider">Clear session settings</button>
+      <p>
+        AI mode sends your message, recent chat and a compact design summary to the configured endpoint.
+        Responses can only edit the draft. Review Changes before running checks.
+      </p>
+      <p>
+        Offline commands work without a model. Try “build a voltage divider”, “set R1 to 22k”, “connect R1.2
+        to C1.1”, “rotate TP3”, or “move TP3 to 30 28”.
+      </p>
+      <button id="okConfig">Close</button>
+    </dialog>
+  </body>
+</html>

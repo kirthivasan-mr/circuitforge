@@ -1,0 +1,15 @@
+{
+  "pairs": [
+    {
+      "positive": ["U5.6", "U1.14"],
+      "negative": ["U5.4", "U1.13"],
+      "layer": "B.Cu",
+      "gap_nm": 250000,
+      "max_skew_nm": 50000
+    }
+  ],
+  "lengths": [
+    {"net": "/CC1", "target_nm": 14000000, "tolerance_nm": 50000}
+  ],
+  "auto_planes": true
+}

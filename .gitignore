@@ -1,0 +1,22 @@
+.lab/
+target/
+*.kicad_prl
+*.lck
+.circuitforge/
+*.cf-export-*/
+__pycache__/
+
+
+# Build products and generated output
+*.exe
+*.zip
+*.lnk
+/output/
+/projects/
+# Preferences KiCad writes when run without a profile
+/KiCad/
+.ruff_cache/
+node_modules/
+# Machine-specific MCP client path
+.mcp.json
+*.log

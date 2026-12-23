@@ -1,0 +1,566 @@
+use crate::project::Project;
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::io::{self, BufRead};
+pub fn call(p: &Project, name: &str, a: Value) -> Result<Value> {
+    dispatch(p, name, a, |_, _| {})
+}
+
+// Decode again only on failure, isolating the offending field and array index.
+// Do not echo user values from serde errors into the display feed.
+fn shape(key: &str) -> anyhow::Error {
+    let (kind, sample) = match key {
+        "sheets" => (
+            "array of sheet edits",
+            r#"[{"file":"Blank.kicad_sch","no_connect":["U1.5"]}]"#,
+        ),
+        "symbols" => (
+            "array of symbol edits",
+            r#"[{"lib":"CircuitForge:Resistor","reference":"R1","value":"4k7","xy":[25400000,25400000],"angle":0}]"#,
+        ),
+        "connect" => ("array of pin links", r#"[{"from":"R1.1","to":"C1.2"}]"#),
+        "labels" => ("array of pin labels", r#"[{"pin":"R1.1","text":"GND"}]"#),
+        "paths" | "wires" => (
+            "array of point lists",
+            "[[[25400000,25400000],[38100000,25400000]]]",
+        ),
+        "junctions" => ("array of points", "[[25400000,25400000]]"),
+        "no_connect" => ("array of pin IDs", r#"["U1.5"]"#),
+        "remove" => (
+            "array of UUIDs",
+            r#"["00000000-0000-4000-8000-000000000001"]"#,
+        ),
+        "placements" => (
+            "array of footprint poses",
+            r#"[{"reference":"J1","x_nm":25000000,"y_nm":30000000,"rotation":0}]"#,
+        ),
+        "moves" => (
+            "array of moves",
+            r#"[{"revision":"<revision>","id":"<uuid>","x_nm":25000000,"y_nm":30000000}]"#,
+        ),
+        "routes" => (
+            "array of tracks",
+            r#"[{"net":"GND","layer":"F.Cu","width_nm":250000,"points":[[20000000,20000000],[25000000,20000000]]}]"#,
+        ),
+        "copper" => (
+            "object with remove, tracks and vias",
+            r#"{"remove":["<uuid>"],"tracks":[{"id":"<uuid>","points":[[20000000,20000000],[25000000,20000000]]}],"vias":[{"id":"<uuid>","xy_nm":[25000000,20000000]}]}"#,
+        ),
+        "zones" => (
+            "array of pours",
+            r#"[{"net":"GND","layer":"F.Cu","clearance_nm":250000,"outline":[[20000000,20000000],[30000000,20000000],[20000000,30000000]]}]"#,
+        ),
+        "autoroute" => ("routing options object", r#"{"passes":3}"#),
+        "fab_profile" => ("profile ID", r#""generic_2layer""#),
+        "sync_pcb" => ("boolean", "true"),
+        "layout" => ("digest string", r#""<cf_layout digest>""#),
+        "revision" => ("revision string", r#""<cf_inspect revision>""#),
+        "file" => ("sheet filename", r#""Blank.kicad_sch""#),
+        _ => (
+            "supported argument in a JSON object",
+            r#"{"revision":"<cf_inspect revision>"}"#,
+        ),
+    };
+    anyhow::anyhow!("invalid {key}, expected {kind}, example {sample}")
+}
+fn draft_error(a: &Value) -> anyhow::Error {
+    let invalid = |key: &str, v: Value| {
+        let mut single = json!({"revision":"","moves":[],"routes":[],"sheets":[]});
+        single[key] = v;
+        serde_json::from_value::<crate::project::Draft>(single).is_err()
+    };
+    for (key, v) in a.as_object().into_iter().flatten() {
+        if !invalid(key, v.clone()) {
+            continue;
+        }
+        if let Some(items) = v.as_array() {
+            for (i, item) in items.iter().enumerate() {
+                if !invalid(key, json!([item])) {
+                    continue;
+                }
+                if key == "sheets"
+                    && let Some(obj) = item.as_object()
+                {
+                    if !item["file"].is_string() {
+                        return shape("file").context(format!("sheets[{i}].file"));
+                    }
+                    for (field, val) in obj {
+                        let mut sheet = json!({"file":"Blank.kicad_sch"});
+                        sheet[field] = val.clone();
+                        if invalid(key, json!([sheet])) {
+                            return shape(field).context(format!("sheets[{i}].{field}"));
+                        }
+                    }
+                }
+                return shape(key).context(format!("{key}[{i}]"));
+            }
+        }
+        return shape(key);
+    }
+    shape("revision")
+}
+
+fn dispatch(
+    p: &Project,
+    name: &str,
+    a: Value,
+    mut preview: impl FnMut(&str, &Value),
+) -> Result<Value> {
+    let field = |s: &str| a[s].as_str().context("missing string field");
+    match name {
+        "inspect" => {
+            let mut v = p.inspect()?;
+            let q = a["query"].as_str().unwrap_or("summary");
+            if matches!(q, "erc" | "connectivity") {
+                return p.electrical(
+                    v["revision"].as_str().context("no revision")?,
+                    q,
+                    a["filter"].as_str(),
+                    a["offset"].as_u64().unwrap_or(0) as usize,
+                );
+            }
+            if q == "full" {
+                return Ok(v);
+            }
+            match q {
+                "sheet" => return p.sheet(a["filter"].as_str()),
+                "board" => return p.board(),
+                "validation" => return p.baseline(v["revision"].as_str().context("no revision")?),
+                "library" => {
+                    return p.catalog(&a, &v["revision"], false);
+                }
+                _ => (),
+            }
+            v.as_object_mut().unwrap().remove("path");
+            let mut fps = v["footprints"].take();
+            v["footprint_count"] = json!(fps.as_array().unwrap().len());
+            if q == "summary" {
+                v["net_count"] = json!(v["nets"].as_array().unwrap().len());
+                v.as_object_mut().unwrap().retain(|k, _| {
+                    !matches!(k.as_str(), "nets" | "rules" | "footprints" | "schematics")
+                });
+                v["operations"] = json!([
+                    "inspect",
+                    "preview",
+                    "draft",
+                    "layout",
+                    "validate",
+                    "commit",
+                    "abort",
+                    "undo",
+                    "status",
+                    "open",
+                    "manufacture"
+                ]);
+                v["board"] = json!(p.path());
+                return Ok(v);
+            }
+            if matches!(q, "rules" | "schematics" | "nets") {
+                return Ok(json!({"revision":v["revision"],"data":v[q]}));
+            }
+            ensure!(q == "footprints", "unknown query");
+            let items = fps.as_array_mut().unwrap();
+            if let Some(s) = a["filter"].as_str() {
+                items.retain(|x| {
+                    x["ref"] == s
+                        || x["id"] == s
+                        || x["pads"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|pad| pad["net"] == s)
+                })
+            }
+            let start = a["offset"].as_u64().unwrap_or(0) as usize;
+            ensure!(start <= items.len(), "invalid offset");
+            let end = items.len().min(start + 25);
+            Ok(
+                json!({"revision":v["revision"],"items":items[start..end],"total":items.len(),"next":(end<items.len()).then_some(end)}),
+            )
+        }
+        "manufacture" => p.manufacture(field("revision")?),
+        "preview" => p.preview(serde_json::from_value(a)?),
+        "draft" => {
+            let mut a = a;
+            for sheet in a
+                .get_mut("sheets")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if !sheet.is_object() {
+                    continue;
+                }
+                for symbol in sheet
+                    .as_object_mut()
+                    .unwrap()
+                    .get_mut("symbols")
+                    .and_then(Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                {
+                    let Some(fields) = symbol.as_object_mut() else {
+                        continue;
+                    };
+                    for key in ["Manufacturer", "MPN", "Voltage", "Tolerance", "Dielectric"] {
+                        if let Some(value) = fields.remove(key) {
+                            ensure!(
+                                value.is_string(),
+                                "sheets[].symbols[].{key} expected a string, for example Manufacturer = Acme, MPN = C123, Voltage = 16V, Tolerance = 5%, Dielectric = X7R"
+                            );
+                            let properties = fields
+                                .entry("properties")
+                                .or_insert_with(|| json!({}))
+                                .as_object_mut()
+                                .context(
+                                    "properties expected an object, e.g. {\"Voltage\":\"16V\"}",
+                                )?;
+                            ensure!(
+                                properties.insert(key.to_owned(), value).is_none(),
+                                "specify {key} directly or in properties, not both"
+                            );
+                        }
+                    }
+                }
+            }
+            for key in ["moves", "routes", "sheets"] {
+                if a.get(key).is_none() {
+                    a[key] = json!([]);
+                }
+            }
+            p.draft_with_preview(
+                crate::project::Draft::deserialize(&a).map_err(|_| draft_error(&a))?,
+                |rev, staged, copper| {
+                    if let Ok(mut frame) = staged.scene() {
+                        frame.as_object_mut().unwrap().retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "scene"
+                                    | "schematics"
+                                    | "footprints"
+                                    | "nets"
+                                    | "layers"
+                                    | "tracks"
+                                    | "vias"
+                                    | "zones"
+                                    | "edge_bbox_size_nm"
+                            )
+                        });
+                        if copper && let Ok(pads) = staged.board() {
+                            frame["pads"] = pads;
+                        }
+                        preview(rev, &frame);
+                    }
+                },
+            )
+        }
+        "layout" => {
+            let placements: Vec<_> = a
+                .get("placements")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|_| shape("placements"))?
+                .unwrap_or_default();
+            let mut v = p.layout(field("revision")?, &placements)?;
+            preview(field("revision")?, &v);
+            let o = v.as_object_mut().unwrap();
+            o.remove("scene");
+            for f in o["footprints"].as_array_mut().unwrap() {
+                f.as_object_mut().unwrap().remove("pads");
+            }
+            Ok(v)
+        }
+        "validate" => p.transaction(field("transaction")?, "validate", ""),
+        "transaction" => p.transaction(
+            field("transaction")?,
+            field("action")?,
+            a["digest"].as_str().unwrap_or(""),
+        ),
+        _ => anyhow::bail!("unknown command"),
+    }
+}
+/// Sent once at initialize; MCP hosts (Claude Code, Codex) add it to the agent's context.
+const INSTRUCTIONS: &str = "Choose parts by function and verified package. Include units and cite datasheets for ratings. CircuitForge edits a saved KiCad project through checked transactions. \
+Live mode follows the open CircuitForge project. On project_changed inspect again before editing. Work in the bound project; do not copy it to another folder or change the MCP configuration to another project unless the user asks. \
+Workflow: cf_inspect summary (revision) -> library or sheet -> cf_draft -> read validation -> cf_transaction commit with the digest -> cf_inspect summary for the new revision in live mode (cf_open output for legacy pinned sessions) -> continue. \
+Before choosing part values or wiring a real component, research it: if you have web search, look up the datasheet or a reference circuit (pinout, polarity, recommended values, current limits) and cite what you used to the user. \
+Use full:true to read library pin names and functions before wiring. LED and diode 1=K (cathode), 2=A (anode). Battery and polarized capacitor 1=+, 2=-. Review polarity warnings. Absence of a warning does not prove polarity. \
+Coordinates are integer nanometres, y down; place schematic symbols on a 1270000 nm grid. \
+Place by function with cf_layout, keeping decoupling capacitors at their supply pins. Then route using returned pad coordinates and repeat the same placements with layout in cf_draft. \
+Review the returned placement and routing diagrams. Leave routing channels, check pin orientation, prefer straight and 45-degree segments, bevel sharp corners, minimize vias, and revise route_feedback warnings before committing. For a suggested_replacement_nm, replace that one vertex with the two suggested points, update later via indices and rerun checks. For layer changes use routes[].vias at point indices after the first, or on the last point to end a track at a plane, selecting drill and diameter from board and fabrication rules. \
+For ground or power planes add cf_draft zones on a named net with an explicit clearance_nm. Zone copper counts as a connection, so unrouted can reach 0 without tracks. Review the filled image and validation.zones: thermal relief spokes, empty fills and islands. Do not rely on a zone to join pads it cannot reach. \
+Never report a board as routed unless validation.unrouted is 0. Passing DRC/ERC does not mean a design is manufacturable or electrically correct.";
+fn schema() -> Value {
+    let string = json!({"type":"string"});
+    let int = json!({"type":"integer"});
+    let placements = json!({"type":"array","maxItems":40,"items":{
+        "type":"object","additionalProperties":false,
+        "required":["reference","x_nm","y_nm","rotation"],
+        "properties":{"reference":string,"x_nm":{"type":"integer","multipleOf":5000,"minimum":10000000,"maximum":110000000},
+        "y_nm":{"type":"integer","multipleOf":5000,"minimum":10000000,"maximum":80000000},
+        "edge":{"type":"string","enum":["left","right","top","bottom"]},"rotation":{"type":"integer","enum":[0,90,180,270]}}
+    }});
+    let routes = json!({"type":"array","items":{"type":"object","additionalProperties":false,
+    "required":["net","layer","width_nm","points"],"properties":{
+        "net":string,"layer":{"type":"string","enum":["F.Cu","B.Cu"]},
+        "width_nm":{"type":"integer","minimum":10000,"maximum":10000000},
+        "points":{"type":"array","minItems":2,"maxItems":256,"items":{"type":"array","minItems":2,"maxItems":2,"items":int}},
+        "vias":{"type":"array","maxItems":255,"items":{"type":"object","additionalProperties":false,
+            "required":["point","size_nm","drill_nm"],"properties":{
+                "point":{"type":"integer","minimum":1,"maximum":255},
+                "size_nm":{"type":"integer","minimum":10001,"maximum":10000000},
+                "drill_nm":{"type":"integer","minimum":10000,"maximum":9999999}
+            }}}
+    }}});
+    let nm = |lo: i64| json!({"type":"integer","minimum":lo,"maximum":10000000});
+    let zones = json!({"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,
+    "required":["net","layer","clearance_nm"],"properties":{
+        "net":string,"layer":{"type":"string","enum":["F.Cu","B.Cu"]},
+        "outline":{"type":"array","minItems":3,"maxItems":256,"items":{"type":"array","minItems":2,"maxItems":2,"items":int}},
+        "clearance_nm":nm(0),"min_thickness_nm":nm(10000),
+        "pad_connection":{"type":"string","enum":["thermal","solid","none"]},
+        "thermal_gap_nm":nm(0),"thermal_bridge_nm":nm(10000),
+        "priority":{"type":"integer","minimum":0,"maximum":100},
+        "islands":{"type":"string","enum":["remove"]},
+        "name":{"type":"string","maxLength":64}
+    }}});
+    let points = json!({"type":"array","minItems":2,"maxItems":2,"items":int});
+    let copper = json!({"type":"object","additionalProperties":false,"properties":{
+        "remove":{"type":"array","items":string},
+        "tracks":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{
+            "id":string,"net":string,"layer":string,"width_nm":nm(10000),
+            "points":{"type":"array","minItems":2,"maxItems":2,"items":points}}}},
+        "vias":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{
+            "id":string,"net":string,"xy_nm":points,"size_nm":nm(10001),"drill_nm":nm(10000)}}}
+    }});
+    let mut attributes = json!({});
+    for name in circuitforge_core::board::value::FIELDS {
+        attributes[name] = string.clone();
+    }
+    let mut symbol_fields = json!({"properties":{"type":"object","properties":attributes,"additionalProperties":false}});
+    for name in ["Manufacturer", "MPN", "Voltage", "Tolerance", "Dielectric"] {
+        symbol_fields[name] = string.clone();
+    }
+    let sheets = json!({"type":"array","items":{"type":"object","required":["file"],"properties":{"file":string,"symbols":{"type":"array","items":{"type":"object","properties":symbol_fields}}}}});
+    let mut tools = vec![];
+    for (name, desc, props, required) in [
+        (
+            "cf_inspect",
+            "Read the saved KiCad project. Start with summary for the revision. validation runs saved board DRC and advisory electrical review with xy_nm locations. sheet: one schematic (filter = file name, default root) with symbols, absolute pin xy_nm, wires and junctions. library: source builtin (default), project or kicad. Search filter, kind and pin_count, follow next as offset. Batch up to 32 filters or exact ids in arrays (ordered results). Compact by default. Use full:true for pins_by_angle with exact IDs. item footprint lists installed names. Use item packages with symbol library:name for verified pin maps, body_mm and pitch_mm. KiCad footprints are unverified. Project source is for inspection. board: footprints with absolute pad xy_nm and nets, tracks and vias with ids. footprints: paged, filter by reference, UUID or net. connectivity: KiCad-resolved nets (filter by net or reference). erc: schematic findings.",
+            json!({"query":{"type":"string","enum":["summary","footprints","rules","nets","schematics","sheet","library","board","connectivity","erc","validation"]},"filter":string,"offset":int,"source":{"type":"string","enum":["builtin","kicad","project"]},"symbol":string,"item":{"type":"string","enum":["symbol","footprint","packages"]},"kind":string,"pin_count":int,"full":{"type":"boolean"},"filters":{"type":"array","items":string,"maxItems":32},"ids":{"type":"array","items":string,"maxItems":32}}),
+            vec![],
+        ),
+        (
+            "cf_draft",
+            "Use board:{} to fit a single rectangular outline around placed courtyards (default with layout, margin_nm 3000000, grid_nm 100000, aligned connector sides retained). Or board:{width_nm,height_nm,origin?:[x,y],corner_radius_nm?}. Omit zone outline for an inset rectangular pour, split nets use pad bounds and star resistor pads. Optional fab_profile generic_2layer or generic_4layer applies generic rule minimums and a proposed finish. May be staged alone. Read validation.fab_profile, advisories and zones. Manufacturer, MPN, Voltage, Tolerance and Dielectric are strings directly on each symbol or in properties. For a placed board with 2, 4, 6 or 8 copper layers and any closed Edge.Cuts outline (lines, arcs, circles, polygons; inner loops are cutouts), pass autoroute:{passes?:1-100,timeout_s?:1-600,width_nm?:integer (Default class only),copper_layers?:2|4|6|8 (expand implicit two-layer boards only),constraints?:{pairs:[{positive:[from,to],negative:[from,to],layer,gap_nm,max_skew_nm,target_nm?}],lengths:[{net,target_nm,tolerance_nm}],planes:[{net,layer,region?:[[x,y],...]}] (dedicated plane layer: the net is fanned out to through vias and a zone is added; regions split one layer between nets),auto_planes?:boolean (ground and the busiest supply on free inner layers)},shove?:{route:{net,layer,width_nm,points,vias?},rounds?:0-4} (interactive shove: commit this track, rip other-net copper it violates and reroute it around, cascading outward; pads and edges are never moved)} instead of routes. Net classes, widths, clearances and via sizes come from the project net_settings (classes, netclass_patterns, netclass_assignments). All existing tracks, arcs and vias are preserved on or off the 50 micrometre grid at any angle; copper graphics are obstacles. Apply length and pair constraints only to untouched nets. May be used with layout and placements. Use Ref.Pad endpoints for pairs on a shared back or inner trunk with front breakouts. Lengths are planar nm excluding via barrels. Single-ended tuning requires two pads. Runs natively in Rust. Review validation.autoroute and unrouted. Stage a checked edit of the saved project as one transaction, then run KiCad DRC (and ERC for sheet edits) against the original. New or changed errors block commit. All coordinates are integer nanometres, y down. Fields: revision (from inspect); sync_pcb (optional boolean, stage linked PCB changes with sheet edits and review validation.pcb_diff and unrouted; do not combine with other board edits); sheets: [{file, symbols:[{id:null for new or UUID, lib, reference, footprint?:verified library:name from cf_inspect library item packages, symbol_unit?:1-based unit number, alternates?:map from pin number to function name, value (engineering text, e.g. 4k7 or 100nF) OR value_si (number) with unit (ohm/F/H/Hz/A/V), properties?:{Voltage,Tolerance,Dielectric,Power,Current,Temperature,Manufacturer,MPN,Datasheet} (optional strings, e.g. 5V, 1%, X7R, 250mW, 1A, -40..85), xy:[x,y], angle:0|90|180|270}], wires:[[[x1,y1],[x2,y2]]], remove:[UUIDs of symbols, wires or junctions], junctions:[[x,y]], paths:[[[x,y],...]] (polylines; CircuitForge splits wires where an end lands mid-wire and adds junctions where three or more ends meet), connect:[{from:'R1.2', to:'D1.A', via?:[[x,y],...]}] (pin by number or name, resolved after this edit's symbols are placed; without via the wire runs horizontally then vertically, pins it would cross are refused)}] (every sheet field except file may be omitted); moves: [{revision, id, x_nm, y_nm, turns}]; routes: [{net, layer:'F.Cu'|'B.Cu', width_nm, points:[[x,y],...], vias?:[{point,size_nm,drill_nm}]}]; copper: {remove?:[UUIDs of saved tracks or vias], tracks?:[{id, points?, width_nm?} to reshape a saved straight track, or {net, layer, width_nm, points:[[x,y],[x,y]]} to add one], vias?:[{id, xy_nm?, size_nm?, drill_nm?} to change a saved via, or {net, xy_nm, size_nm, drill_nm} to add one]} (IDs from cf_inspect board; applied before routes, so rip up and reroute in one draft; locked and grouped copper is refused; a removal that leaves a net open blocks commit); zones: [{net (named, e.g. GND), layer, outline:[[x,y],... closed simple polygon, 3-256 points], clearance_nm (KiCad uses the larger of this and the net class rule), min_thickness_nm?=250000, pad_connection?:'thermal'|'solid'|'none', thermal_gap_nm?=500000, thermal_bridge_nm?=500000, priority?=0, islands?:'remove', name?}]. KiCad refills every zone on the candidate, the stored fill is KiCad's result, and validation.zones reports per-zone fill regions, islands and area; empty or isolated fill and new silk_overlap or copper_edge_clearance findings block commit (existing ones block cf_manufacture). Different-net zones overlapping on one layer need different priorities. A through via switches F.Cu/B.Cu at a zero-based point after the first, in strictly increasing order. On the last point the track ends in the via, e.g. to reach a plane. Drill must be smaller than diameter. Inspect validation.transitions and advisory validation.route_feedback. layout: digest from cf_layout. Repeat its placements with layout and routes. Place new symbols on the root sheet on a 1270000 nm grid. Prefer connect or paths over raw wires: raw wires join only at endpoints or pins, so a raw branch must end on a wire end, with the wire split and a junction added where three or more ends meet. Crossing wires never connect. paths and connect refuse a wire that passes over any pin; end it on the pin or add via points. Raw wires are not checked. labels: [{pin:'U1.4', text:'SDA'}] places a local net label on a pin end; pins with the same text join one net, so no wire has to cross the sheet. no_connect: ['U1.5'] flags an intentionally unused pin for ERC; a wire may not end there. A power symbol joins a rail when placed with its pin on the target pin end. Commit with cf_transaction. Inspect again for the current revision.",
+            json!({"revision":string,"board":{"type":"object","additionalProperties":false,"properties":{"width_nm":int,"height_nm":int,"corner_radius_nm":int,"margin_nm":int,"grid_nm":int,"origin":{"type":"array","items":int,"minItems":2,"maxItems":2}}},"autoroute":{"type":"object","additionalProperties":false,"properties":{"passes":{"type":"integer","minimum":1,"maximum":100},"timeout_s":{"type":"integer","minimum":1,"maximum":600},"width_nm":{"type":"integer"},"copper_layers":{"type":"integer","enum":[2,4,6,8]},"constraints":{"type":"object","additionalProperties":false,"properties":{"pairs":{"type":"array"},"lengths":{"type":"array"},"planes":{"type":"array"},"auto_planes":{"type":"boolean"}}},"shove":{"type":"object"}}},"sync_pcb":{"type":"boolean"},"sheets":sheets,"fab_profile":{"type":"string","enum":["generic_2layer","generic_4layer"]},"moves":{"type":"array"},"routes":routes,"copper":copper,"zones":zones,"layout":string,"placements":placements}),
+            vec!["revision"],
+        ),
+        (
+            "cf_layout",
+            "Generate a starter PCB from the saved schematic netlist for an empty board (1-40 connected single-unit parts with verified packages, one sheet, empty New Project template). Connected parts are grouped by default. Override unique references with front footprint origins on a 5000 nm grid, rotation in degrees counterclockwise. On commit the outline fits the placed courtyards. Plan placements separately inside x=10..110, y=10..80 mm. PCB Edge markers align automatically. For unmarked footprints set edge (left/right/top/bottom) and a pose touching or crossing just that side. Review edges[].overhang_nm and DRC. Unlisted parts stay fixed. Returns KiCad library footprints with absolute pad positions, a placement diagram and a digest. Pass the same placements and the digest as layout to cf_draft, optionally with routes, to stage it. The draft result's validation.unrouted counts connections still without copper; 0 means fully routed.",
+            json!({"revision":string,"placements":placements}),
+            vec!["revision"],
+        ),
+        (
+            "cf_open",
+            "Omit arguments or use mode active to inspect the current project. A path may only open a forward export of the bound project or the current live output. In live mode the GUI selection takes precedence on the next call.",
+            json!({"path":string,"mode":{"type":"string","enum":["active"]}}),
+            vec![],
+        ),
+        (
+            "cf_manufacture",
+            "Create a separate local ZIP of Gerbers, drills, BOM, positions and evidence from an opened, unchanged commit. Requires clean DRC, connected fills, courtyards, compact outline, decoupling within 5 mm of detected supply pins, no unrouted connections and fresh schematic checks. Review output before fabrication.",
+            json!({"revision":string}),
+            vec!["revision"],
+        ),
+        (
+            "cf_preview",
+            "Stage one front or back footprint at absolute nanometres with optional counterclockwise quarter turns and run KiCad baseline and candidate DRC.",
+            json!({"revision":string,"id":string,"x_nm":int,"y_nm":int,"turns":{"type":"integer","enum":[0,1,2,3]}}),
+            vec!["revision", "id", "x_nm", "y_nm"],
+        ),
+        (
+            "cf_validate",
+            "Read recorded validation for an immutable preview.",
+            json!({"transaction":string}),
+            vec!["transaction"],
+        ),
+        (
+            "cf_transaction",
+            "Commit or undo in place with reviewed digest in live mode. Explicit board CLI sessions export a copy. Also abort or get status.",
+            json!({"action":{"type":"string","enum":["commit","undo","status","abort"]},"digest":string,"transaction":string}),
+            vec!["transaction", "action"],
+        ),
+    ] {
+        tools.push(json!({"name":name,"description":desc,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}}))
+    }
+    json!({"tools":tools})
+}
+fn rpc(project: &mut Option<Project>, v: Value, switched: bool) -> Value {
+    let id = &v["id"];
+    let result = match v["method"].as_str().unwrap_or("") {
+        "initialize" => {
+            json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"circuitforge","version":env!("CARGO_PKG_VERSION")},"instructions":INSTRUCTIONS})
+        }
+        "ping" => json!({}),
+        "tools/list" => schema(),
+        "tools/call" => {
+            let Some(p) = project.as_mut() else {
+                let msg = crate::active::MISSING;
+                return json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":msg}],"structuredContent":{"error":msg},"isError":true}});
+            };
+            let params = &v["params"];
+            let name = params["name"]
+                .as_str()
+                .and_then(|n| n.strip_prefix("cf_"))
+                .unwrap_or("");
+            let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+            let mut image = None;
+            let mut frame_id = None;
+            if matches!(name, "draft" | "layout") {
+                p.record(json!({"tool":"progress","operation":name}));
+            }
+            let mut data = if name == "open" {
+                open(p, arguments.clone())
+            } else {
+                validate_args(name, &arguments).and_then(|_| {
+                    dispatch(p, name, arguments.clone(), |rev, frame| {
+                        frame_id = p.cache_frame(rev, frame).ok();
+                        if name == "draft" {
+                            p.record(json!({"tool":"checking","frame":frame_id,"pcb":frame["pads"].is_object()}));
+                        }
+                        image = crate::diagram::render(frame);
+                    })
+                })
+            }
+            .unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
+            // Live feed for a workspace following this project (display only).
+            if !name.is_empty() {
+                let mut event = crate::project::summarize(name, &arguments, &data);
+                if name == "layout" {
+                    event["frame"] = json!(frame_id);
+                }
+                p.record(event);
+            }
+            if data.is_object() {
+                data["project_path"] = json!(p.path());
+                if switched {
+                    data["project_changed"] = json!(true);
+                }
+            }
+            let mut content = vec![];
+            if image.is_some() && data.get("error").is_none() {
+                data["diagram"] = json!(
+                    "Approximate top view. Red F.Cu, blue B.Cu, yellow pads (square marker for pad 1), white vias. Shaded areas are KiCad's computed zone fill (orange = kept island), dashed outlines are zone boundaries. Dotted lines show net membership before routing. Use exact pad coordinates and DRC for decisions."
+                );
+            }
+            content.push(json!({"type":"text","text":data.to_string()}));
+            if let Some(png) = image.filter(|_| data.get("error").is_none()) {
+                content.push(json!({"type":"image","mimeType":"image/png","data":png}));
+            }
+            json!({"content":content,"structuredContent":data,"isError":data.get("error").is_some()||data["validation"]["allowed"]==false})
+        }
+        _ => {
+            return json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}});
+        }
+    };
+    json!({"jsonrpc":"2.0","id":id,"result":result})
+}
+fn open(p: &mut Project, args: Value) -> Result<Value> {
+    if args == json!({})
+        || args == json!({"mode":"active"})
+        || (p.is_live()
+            && args.as_object().is_some_and(|a| a.len() == 1)
+            && args["path"]
+                .as_str()
+                .and_then(|s| Project::new(s).ok())
+                .is_some_and(|n| n.path() == p.path()))
+    {
+        return call(p, "inspect", json!({"query":"summary"}));
+    }
+    ensure!(
+        args.as_object().is_some_and(|o| o.len() == 1),
+        "expected only path"
+    );
+    let next = p.open_export(args["path"].as_str().context("missing path")?)?;
+    let summary = call(&next, "inspect", json!({"query":"summary"}))?;
+    *p = if p.is_live() { next.live()? } else { next };
+    Ok(summary)
+}
+pub fn serve(mut p: Option<Project>) -> Result<()> {
+    let live = p.is_none();
+    if live {
+        p = crate::active::current().ok()
+    } else if let Some(p) = &p {
+        p.remember()
+    }
+
+    for line in io::stdin().lock().lines() {
+        match serde_json::from_str::<Value>(&line?) {
+            Ok(v) if v.get("id").is_some() => {
+                let mut switched = false;
+                if live && v["method"] == "tools/call" {
+                    let next = crate::active::current().ok();
+                    let path = next.as_ref().map(Project::path);
+                    if path != p.as_ref().map(Project::path) {
+                        switched = path.is_some();
+
+                        p = next;
+                    }
+                }
+                println!("{}", rpc(&mut p, v, switched))
+            }
+            Ok(_) => (),
+            Err(_) => println!(
+                "{}",
+                json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}})
+            ),
+        }
+    }
+    Ok(())
+}
+
+pub fn checked_call(p: &Project, name: &str, args: Value) -> Result<Value> {
+    validate_args(name, &args)?;
+    call(p, name, args)
+}
+fn validate_args(name: &str, args: &Value) -> Result<()> {
+    let list = schema();
+    let tools = list["tools"].as_array().unwrap();
+    let spec = &tools
+        .iter()
+        .find(|s| s["name"] == format!("cf_{name}"))
+        .context("unknown tool")?["inputSchema"];
+    let fields = args
+        .as_object()
+        .context(r#"expected arguments object, example {"revision":"<cf_inspect revision>"}"#)?;
+    for key in spec["required"].as_array().unwrap() {
+        if !fields.contains_key(key.as_str().unwrap()) {
+            return Err(shape(key.as_str().unwrap()));
+        }
+    }
+    for (key, value) in fields {
+        let ty = &spec["properties"][key];
+        let valid = match ty["type"].as_str() {
+            Some("string") => value.is_string(),
+            Some("integer") => value.is_i64(),
+            Some("object") => value.is_object(),
+            Some("array") => value.is_array(),
+            Some("boolean") => value.is_boolean(),
+            _ => false,
+        };
+        if !valid {
+            return Err(shape(key));
+        }
+        if let Some(opts) = ty["enum"].as_array() {
+            ensure!(opts.contains(value), "unsupported {key}")
+        }
+    }
+    if let Some(offset) = fields.get("offset") {
+        ensure!(offset.is_u64(), "invalid offset")
+    }
+    Ok(())
+}

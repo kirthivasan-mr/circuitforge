@@ -1,0 +1,16 @@
+CircuitForge 0.4.1
+
+Windows 10 or 11, 64-bit. WebView2 is recommended.
+Install KiCad 10.0.8 or 10.0.9 with the standard libraries for checks,
+layout, routing, 3D models and manufacturing output.
+
+The Additional Tasks page lists the coding agents found on this computer,
+such as Claude, Codex, Cursor or Antigravity. Setup connects the ticked
+ones for your Windows account. Only their CircuitForge entry changes, and
+the earlier settings file is kept as a backup.
+
+Restart those agents after installation. Open CircuitForge and choose
+New Project or Open Existing Project. The agent follows that selection.
+Checked commits update the project in place. History is in .circuitforge.
+
+New projects use KiCad 10 files. Review your design before fabrication.

@@ -1,0 +1,1 @@
+three.js 0.180.0 (MIT). Copied unmodified from the npm package: build/three.module.js, build/three.core.js, examples/jsm/{loaders/GLTFLoader.js,controls/OrbitControls.js,utils/BufferGeometryUtils.js}. Bare 'three' imports are rewritten when served (src/workspace.rs).

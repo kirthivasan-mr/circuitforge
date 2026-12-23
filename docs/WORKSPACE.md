@@ -1,0 +1,247 @@
+# CircuitForge 0.4.1
+
+See the [README](../README.md) for installation and connecting agents. Sections with a date describe the feature as it was added.
+
+## Live projects and agents
+
+1. Call `cf_open` without arguments or `cf_inspect {"query":"summary"}`. The server reads the atomic selection file at `%LOCALAPPDATA%\CircuitForge\active-project.json` at startup and before each call. The most recently opened project wins. A session lock prevents binding to a dead workspace. Without a live selection tools return “Open or create a project in CircuitForge first”. Check `project_path` and request a fresh revision on `project_changed`.
+2. Stage edits with `cf_draft`, review validation, and commit with `cf_transaction` using the transaction ID and digest. Save and undo operate in place. Each changed file is replaced atomically, with rollback on ordinary write failures. If a multi-file write is interrupted, repeat the same commit or undo to finish it. It refuses if one of those files was edited meanwhile. The transaction's base snapshot stays available. Keep `.circuitforge` with the project. It holds checkpoints, tickets, receipts, and `agent-feed.jsonl` outside the revision digest. The window loads committed changes automatically when idle. Finish local edits or exit previews first. **Follow agent** adds read-only draft previews.
+3. The explicit `CircuitForge.exe board.kicad_pcb mcp` command and board-specific CLI retain the legacy export workflow. Only forward exports can be opened by path. Live mode returns to the GUI selection on the next call.
+
+## Board sizing and quality
+
+`cf_draft` accepts a `board` object. With a starter layout it automatically fits the outline around the rotated courtyard bounds, preserving pad coordinates and edge sides identified by the placement planner. On a placed board request `"board":{}` to refit. The default margin is 3 mm and grid is 0.1 mm. Override `margin_nm` and `grid_nm` or specify `{"width_nm":60000000,"height_nm":40000000,"origin":[10000000,10000000],"corner_radius_nm":2000000}`. Resizing requires one unlocked rectangular Edge.Cuts graphic. Rounded output uses lines and arcs. Verify connector alignment and existing copper when resizing imported boards.
+
+For a rectangular board omit a new zone's outline for an inset pour. Same-layer split zones use their own pad bounds and a shared resistor or net-tie split when identifiable. Supply explicit polygons for complex boundaries or overlapping regions. Island removal is mandatory. Empty and disconnected fills, isolated copper, and silk overlap or copper edge clearance findings that an edit adds or changes prevent saving. Findings the board already had stay visible and block only manufacturing. Review `validation.blocking_findings` and `validation.zones.warnings` for positions. Other warnings remain advisory.
+
+`cf_manufacture` rechecks a committed revision and rejects missing or unreadable courtyards, outlines exceeding twice the courtyard envelope by area or dimension (the default 3 mm fit is always accepted, also on small boards), and detected decouplers more than 5 mm from a matching IC supply pin. This is a net and reference based heuristic. Review `validation.manufacturing_issues`, return paths, ratings and manufacturer limits independently.
+
+## Installed KiCad libraries
+
+CircuitForge reads the user's installed KiCad 10 symbol and footprint libraries at runtime. It caches searchable metadata and footprint names locally. It embeds the selected symbol definitions in the design when staging a schematic. KiCad's upstream libraries are provided under CC BY-SA 4.0 with a design-use exception. See the notices in your installed libraries for their terms and any third-party exceptions. The source and installer do not redistribute the installed library collection.
+
+## Electrical and manufacturing review, 20 December 2026
+
+
+1. Open a saved board and choose **Run checks**. In **Design checks**, click an electrical advisory to center the PCB on its location. The review flags possible gaps in adjacent reference pours, distant bypass capacitors, crystal networks using different grounds and supplies without a recognized output. The 5 mm bypass distance is a review heuristic. Check the actual current loop, datasheet and external supplies.
+2. With no pending edits, choose **Fabrication profile…** in the inspector. Choose two layers with lead-free HASL or four layers with ENIG. Select **Stage and check**, review the effective minimums, then **Export copy** and reopen it. The four-layer option can expand a current-format implicit two-layer starter board. It does not remove layers, build a dielectric stack or automatically add planes. Existing stricter minimums remain. Without a profile, existing fabrication settings are left alone.
+3. Use **Manufacturing ZIP** on a checked export. Inspect Design checks, BOM.csv and Review.json. Missing MPNs and missing capacitor voltage ratings are warnings. Unapproved isolated copper blocks export even when KiCad reports no errors. The profile is generic. Confirm the finish, dimensions and assembly requirements with the fabricator. ERC and DRC cannot establish electrical correctness or manufacturability.
+
+## Agent reliability build, 20 December 2026
+
+
+For an agent building a starter board, use `cf_inspect` with `{"query":"library","source":"kicad","ids":["Device:C","Device:R"]}`. Use `filters` for several searches or `full:true` to get pin offsets on exact matches. Review numbering and the manufacturer drawing before choosing a footprint.
+
+For a footprint with a PCB Edge marker, Create layout automatically aligns that marker to the board edge. On unmarked parts an agent can request a flush or overhanging courtyard by specifying the side and the exact position. For the CUI SJ-3523-SMT horizontal jack, one example placement is `{"reference":"J2","x_nm":80000000,"y_nm":71500000,"rotation":0,"edge":"bottom"}`. Its courtyard reaches 0.5 mm beyond the board. Check the returned `edges`, repeat the placements with the digest in the draft, and check `validation.edges` and DRC. Overhang describes the courtyard only. Confirm pad clearances, body orientation and connector access separately.
+
+A commit or undo produces a sibling named from the original folder and a single transaction suffix. Follow can switch between earlier folders and these exports. The agent must open a descendant to continue. Keep the sibling `.circuitforge` transaction store with the design.
+
+
+CircuitForge runs a local Rust process and shows the workspace in its own frameless window (WebView2). Without WebView2 it falls back to an Edge or Chrome app window. The editor and renderer are embedded in the executable. Editing works offline without Python. AI model mode is optional. A running KiCad editor is optional. Install KiCad 10.0.8 or 10.0.9 separately for validation and schematic analysis.
+
+## Window and layout
+
+- **Title bar.** The header acts as the title bar. Drag an empty part of it to move the window; double-click to maximize or restore. Window snapping works as usual.
+- **Window buttons.** Minimize, maximize/restore and close follow **Export copy**. Close asks first when draft changes have not been exported.
+- **Resize.** Drag the window edges when it is not maximized. Drag the edges between the left panel, canvas, right panel and activity log to resize panels; double-click an edge to reset it. Panel sizes reset on the next start.
+- **Links** in the workspace open in your default browser.
+- **Data.** The window keeps its WebView2 profile in `%LOCALAPPDATA%\CircuitForge\WebView2`. The uninstaller removes it.
+
+For a finished example, open `samples/Divider/Divider.kicad_sch` by path. This sample was made with the chat and editor workflow below, with a 22k upper resistor and a 10k lower resistor.
+
+## Start a new design
+
+1. Choose **Open project → New circuit**. This loads the included Blank template. Give each project a dedicated directory. Keep the original templates intact.
+2. Open **AI chat**, choose **Build a voltage divider** and press Enter. This works in Offline commands mode. Try **set R1 to 22k**. Open **Changes** to see the draft. Each chat turn is one undo step. Close chat to see the inspector.
+3. Use **Run checks**. For edits to schematics this checks both ERC and PCB DRC against isolated originals. Newly reported or changed errors block export. Inspect warnings separately. Choose **Export copy → Open exported board** to keep the project.
+4. With the exported blank PCB open, choose **Create layout**. KiCad resolves the saved schematic netlist. CircuitForge matches each reference and symbol UUID, assigns numbered pads and creates a draft. It supports 1–40 fully connected, single-unit parts with verified packages on one sheet, with the original empty Blank PCB. The development build reads standard KiCad 10 footprints from the installation or KICAD10_FOOTPRINT_DIR. Check the default package and pin-to-pad mapping in Library. The existing packaged preview uses the same standard packages and retains the 12-part limit. Check these dimensions against your actual parts. The assignment is a starting point. Update PCB explicitly checks an existing linked design against the schematic.
+5. Route all nets before exporting the board. For the divider, connect J1.1 to R1.1, J1.2 to R1.2 and R2.1, and J1.3 to R2.2. Run checks, review the results and export another copy. To change the sheet during initial layout, undo Create layout or reopen a saved copy. Schematic changes on a populated PCB do not change pad assignments or move copper.
+
+## Agent placement in the source build
+
+After committing and reopening the schematic, call `cf_layout` with the new revision. For example, to override one part on a board containing R1, send
+
+```json
+{
+  "revision": "<saved revision>",
+  "placements": [
+    {"reference": "R1", "x_nm": 60000000, "y_nm": 45000000, "rotation": 90}
+  ]
+}
+```
+
+Each reference must exist and occur once in the request. Use the front footprint origin in integer nanometres on a 5,000 nm grid, with X right and Y down. Rotation is absolute, in counterclockwise degrees (0, 90, 180 or 270). Except on the marked or explicitly requested edge, the rotated front courtyard bounding boxes must stay strictly inside the Blank outline (X 10 to 110 mm, Y 10 to 80 mm) and must not overlap. This conservative check can exclude otherwise workable curved or irregular arrangements. Forty is the symbol limit. Large packages can run out of space sooner.
+
+Omit placements for a deterministic first pass. Both Create layout and MCP group parts along a grid by shared nets, giving more weight to smaller nets. Partial overrides leave all other parts fixed. If a requested position conflicts with one of them, include both in the next request. Place by function and put decoupling capacitors near the pins they serve.
+
+Route from the returned `pads.footprints[].pads[].xy_nm` and `net` fields. Send `cf_draft` the same revision and placements, the preview digest in `layout`, and your `routes` together. A changed board fails digest verification. Check `validation.allowed` and require `validation.unrouted == 0` before calling it routed. Placement alone does not route a board.
+
+## Route through both copper layers
+
+Use the same source build for the MCP server and the workspace. For a checkout build, use `target/release/circuitforge.exe` from the repository root with the saved PCB path. The MCP command takes that same path and then `mcp`. Existing installations and running servers keep their earlier behavior until switched to the new build.
+
+The server returns a local, top-down PNG with `cf_layout` and PCB `cf_draft` results on supported boards. It shows reference labels, approximate courtyards, pad 1 as a square, front tracks in red, back tracks in blue and plated vias in white. Shaded areas are KiCad's computed zone fill (orange marks a kept island) and dashed outlines are zone boundaries. Dotted lines on an unrouted layout show net membership, not a proposed track path. Review placement, pin orientation, escape paths and space for traces before routing. If your host only displays JSON, use `pads.footprints` and the Follow view. No desktop screenshot or separate model call is involved.
+
+The following is one entry in `cf_draft.routes`. Substitute a resolved net name, actual pad positions and sizes suited to your board rules.
+
+```json
+{
+  "net": "SIGNAL",
+  "layer": "F.Cu",
+  "width_nm": 300000,
+  "points": [[49050000,25000000], [49050000,35000000], [49050000,55000000], [49050000,65000000]],
+  "vias": [
+    {"point": 1, "size_nm": 800000, "drill_nm": 400000},
+    {"point": 2, "size_nm": 800000, "drill_nm": 400000}
+  ]
+}
+```
+
+The starting layer applies up to the first via. Each via switches sides for the next segment. Here the middle segment runs on B.Cu and the first and last on F.Cu. Use increasing, unique zero-based point indices after the first. A via on the last point ends the track there, for example at a plane. The diameter must exceed the drill. Each new via must have a distinct location. These are through vias only. Omitting `vias` keeps a route on its starting layer. The manual tool places vias too, see Draw and edit. Integrated chat can only snap to existing vias.
+
+To change saved copper, pass `copper` with UUIDs from `cf_inspect` query `board`. It is applied before `routes`, so one draft can rip up and reroute a net:
+
+```json
+{"copper": {
+  "remove": ["<track or via uuid>"],
+  "tracks": [{"id": "<uuid>", "points": [[20000000, 20000000], [25000000, 20000000]], "width_nm": 300000}],
+  "vias": [{"id": "<uuid>", "xy_nm": [25000000, 20000000]}]
+}}
+```
+
+An entry without `id` adds a track (`net`, `layer`, `width_nm`, `points`) or a through via (`net`, `xy_nm`, `size_nm`, `drill_nm`). Moving an item does not move its neighbours, so give their new ends in the same draft.
+
+Check `validation.transitions` for each layer change and `validation.route_feedback.warnings` for non-45-degree segments or same-layer turns of 90 degrees or more. The latter are advisory and apply within each new route. For an orthogonal corner, replace the indicated point with the two entries in `suggested_replacement_nm`, adjust subsequent via indices and recheck the whole draft. The suggestion does not check obstacles. Inspect DRC, new errors, warnings and missing connections separately. The previews simplify pads and curves. Exact coordinates and KiCad checks remain authoritative.
+
+## Draw and edit
+
+- Choose **Schematic** to inspect the matching root and select sheets in the left dropdown. Search by reference or value. Zoom to a symbol, drag it or enter a position. Use **R** to rotate counterclockwise and **Set** to change its value. Existing wires stay fixed. Select a symbol or wire and press Delete to remove it.
+- Use **Library** or **A**. Search the 15 built-in symbols, preview a part and select **Place on schematic**. Press R before clicking to set orientation. Placement is on the root sheet. Project symbols and footprints are searchable previews that locate instances in the current design.
+- Choose **Wire** or **W**. Click a pin, optional corners and a destination pin. The orthogonal preview snaps to pins, ports and wire endpoints. Enter ends a line at its last clicked point. Escape or right-click cancels. A branch that ends on the middle of a wire splits that wire and adds a junction, as KiCad's own editor does. The split is planned by the same Rust code that serves cf_draft, and checks re-plan it on staging. A new wire that passes over an existing wire end is split the same way. Wires that merely cross stay unconnected. KiCad only joins mid-wire points through a junction, so the checked export never adds one at a crossing. A new wire that passes over a pin is refused with the pin named, because KiCad would not join it there. End the wire on the pin instead. Deleting a wire or symbol removes a saved junction it leaves joining fewer than three wire ends and no wire interior. Undo restores it. Review the exported netlist.
+- On **PCB**, select an editable footprint and press **R**. Parts on the front and back both move. Where they overlap, the routing layer (F.Cu or B.Cu) decides which side you pick, or hide the other side's copper layer. Parts cannot be flipped to the other side here. Pad positions and angles follow the new pose. Tracks and vias on the pads follow when you drag, rotate or type a position for a part. A track leaves along its old direction, then turns 45° to the pad. Stretches held by a branch, via or another part's pad stay where they are. Curved or locked copper stays too, and a new piece joins it to the pad. Hold **Shift** as you start dragging to leave the tracks behind. Following does not avoid obstacles, and moves staged by an agent through `cf_draft` do not take tracks along. Use **Route** or **X**, choose front or back copper and a width, then start at a pad, via or track end with a net. Click corners to add 45° and straight segments. Click a same-net pad, via or track end to finish, or press Enter at the last clicked point. In the source build, the drawing tool and integrated chat bevel perpendicular corners. Press **V** while routing to bring the track to the pointer, put a through via there and continue on the other side. The **Via** button does the same at your next click. Press Enter right after a via to end the track in it, for example to reach a ground plane. The via size menu starts at the net's class, raised to the board minimums. Hand-placed vias need a track. Run checks for clearance and connectivity.
+- To edit tracks and vias, choose **Select** and click one. Shift-click adds or removes items, and a double-click selects the whole run up to the next pad or branch. Hold Alt to reach a track under a part. **Delete** removes the selection. Drag a track to slide it sideways: neighbouring tracks stretch or shorten along their own direction, and ends on pads, vias or branches stay attached through a 45° piece. Drag a via to move it with its tracks. The inspector changes the width of selected tracks. Undo, Changes and draft recovery cover all of this. Saving needs a checked draft, so a deletion that opens a net is blocked until the net is joined again. Locked or grouped copper is read only. Curved tracks can be deleted but not moved. Dragging does not avoid obstacles: run checks after a move.
+- Use Ctrl+Z and Ctrl+Y across both views. Up to 100 undo entries live in the current window. The **ERC** tab checks the saved root only. Use **Run checks** for the draft.
+
+## Configure AI chat
+
+Offline commands are a local parser and templates. Examples include **build an LED circuit**, **build an RC filter**, **add resistor R3 at 80 60**, **connect R1.2 to C1.1**, **move TP3 to 30 28**, **rotate TP3** and **route TP1.1 to TP2.1**. Move and rotate use the active view. Start with a blank sheet for templates.
+
+For free-form chat choose **AI chat → Setup**, enter a trusted Chat Completions URL, model ID and optional bearer key, then choose **Use this model**. The default local endpoint is http://127.0.0.1:11434/v1/chat/completions with model qwen2.5-coder:7b. Supply a model installed on your server. No server, weights or credentials are included. System curl is required. Remote URLs require HTTPS. Endpoint query strings are unsupported.
+
+Session settings stay in this window. Clear them in Setup. Alternatively set CIRCUITFORGE_AI_URL, CIRCUITFORGE_AI_MODEL and optionally CIRCUITFORGE_AI_KEY before launching and select **AI model** in chat. Launch credentials are only used with the launch endpoint. Opening another project resets chat to Offline commands.
+
+AI mode sends the prompt, up to six recent turns and limited project data to the selected service. This includes values, coordinates, library pins, pad nets, up to 45 footprints and symbols each, recent wires and proposed routes. Consider confidentiality before enabling it. Select relevant items or mention references on large designs. The model returns a JSON plan of up to 64 actions. It can add and connect parts, set values, move or rotate parts, use templates and route between pads. An unsupported action cancels the turn. Review the resulting geometry and Changes panel. Model replies are untrusted. Only the user can run checks and export from this chat workflow.
+
+## A first PCB edit
+
+1. The included Tiny Tapeout board opens with C21 selected. Scroll to zoom around the pointer. Drag empty space to pan. Press F to fit the board. Click a reference or use / to search by reference or value. The target icon centers the selection. Click a net or a pad to highlight its connections. Escape clears the highlight.
+2. Choose **Open project → Probe** for a small safe example. With TP3 selected, enter X 30 and Y 28 in the inspector and click **Apply position**. You can also drag the footprint with the select tool. The grid controls snapping. Ctrl+Z and Ctrl+Y undo and redo changes.
+3. Click **Run checks**, then **Export copy**. Open the exported project from the receipt. Its folder is a sibling of the original. Without edits the same check button inspects the saved board.
+4. Move TP1 to X 20 and Y 23, then run checks. KiCad reports a missing connection, and export stays disabled. Expand **Design checks** with the arrow and click a new error to center its first reported item. Ctrl+Z reverses the move.
+5. For your own saved project use **Open project** and choose a .kicad_pcb or its matching .kicad_pro. Use a dedicated folder containing the project, its local libraries and rules. The parent must be writable. Files stored outside the project are external dependencies. Save changes in KiCad before loading and reload after external edits.
+
+Use **ERC** for the matching saved root schematic. This separate diagnostic checks electrical rules across sheets. ERC gates edits to schematics. PCB-only edits use DRC. DRC compares the original and proposed board with the same project settings and zone refill. Existing errors can remain. Added, changed or ambiguous errors block export. Warnings and exclusions remain visible. The panel lists up to 80 candidate findings plus all new errors. Validation can take a minute on large projects.
+
+## Review an agent proposal
+
+Give a trusted CLI or MCP client the saved board path. Ask for a preview and its transaction ID. From an unchanged view of that same project, click **Agent review** and paste the ID. Check **Changes** and **Design checks**. **Reject agent proposal** aborts that transaction. **Export copy** publishes an allowed proposal after checking the source and candidate hashes. In the source build, layout and routing proposals are read-only. Select a transition in Design checks to center its via. Discard to return to the saved board, reject to abort, or export an allowed proposal. Editing a moves-only proposal creates a local draft and requires new checks. Discarding a draft only clears local changes. To reject a proposal explicitly, use the reject button before editing. Direct CLI/MCP publication remains available to trusted clients. Configure approval in the host.
+
+## Boundaries
+
+- PCB poses can move or rotate up to 128 unlocked, ungrouped front or back footprints per draft on board revisions 20241229 and 20260206. Footprints defining board edges are read-only. The draft API moves footprints only. The workspace adds the matching track edits. Rotation excludes footprints containing zones, text boxes, groups or dimensions. The 3D tab reads the saved board only. Orbit by dragging, zoom with the wheel and pan with right-drag. **Parts** hides the component models. **See-through** fades the board and hides the solder mask to show inner copper. The first view of a saved board runs KiCad, which can take about a minute on a large board while the rest of the app keeps responding. Later views use a cache of up to 512 MB in `%LOCALAPPDATA%\CircuitForge\kicad-10.0\board-3d`, which is safe to delete. Paths to older KiCad model libraries are matched to the installed KiCad 10 models. The status shows how many parts have no model; hover it for their references. Choose PCB or Schematic to return.
+- The schematic editor supports the root and individually referenced direct child files beside it. Nested directories, repeated instances, alternate symbol bodies, complex graphics and mirrored symbols have limited support. The sheet and board must have matching basenames for root checks. Labels are generated from references. Some graphics, text, custom pads, slots and complex outlines are simplified or omitted. The renderer joins nearly coincident outline endpoints for display. Cached zone fills disappear while a local edit is pending. Checked drafts refill zones in KiCad and store the result.
+- The GUI reads saved files. Unsaved edits in other applications are invisible. Drafts live in the window until exported. Closing or refreshing can lose them. Keep the local session URL private. After five minutes without session traffic the local server exits.
+- The example design is the Tiny Tapeout demo from KiCad 10.0.8, under samples/TinyTapeout/LICENSE.txt. Some libraries and fonts are missing here. KiCad substituted fonts during testing. Treat findings as environment dependent. A pass does not certify manufacturing or electrical correctness.
+- On Linux, use native storage with atomic no-replace rename support. Windows drives mounted through WSL may reject export. For headless use, run circuitforge --serve followed by the board path and open the private local URL. The Linux file dialog uses zenity. Manual path entry works independently.
+
+See PHASE2.md for the command interface and test details.
+
+## Development build and manufacturing files
+
+The root CircuitForge.exe and both ZIPs include these features (repackaged 16 December 2026). three.js 0.180.0 (MIT) is vendored in ui/vendor/three and embedded in the executable, so the 3D tab works offline in any extracted copy; no CIRCUITFORGE_THREE_DIR or node_modules is needed.
+
+## Ground and power zones
+
+Add copper pours with `cf_draft.zones` in the source build. Each zone names a resolved net, one copper layer, a closed outline and an explicit clearance:
+
+```json
+{
+  "net": "GND",
+  "layer": "B.Cu",
+  "outline": [[12000000,12000000], [108000000,12000000], [108000000,78000000], [12000000,78000000]],
+  "clearance_nm": 300000,
+  "pad_connection": "thermal",
+  "thermal_gap_nm": 500000,
+  "thermal_bridge_nm": 500000,
+  "min_thickness_nm": 250000,
+  "priority": 0,
+  "islands": "remove",
+  "name": "GND"
+}
+```
+
+Only `net`, `layer`, `outline` and `clearance_nm` are required. The outline is a simple polygon with 3 to 256 points and no repeated closing point. KiCad applies the larger of `clearance_nm` and the net class or custom rule clearance. `pad_connection` is `thermal` (spokes across a relief gap), `solid` (pads merge into the fill) or `none` (pads are cut out and need their own copper). `islands` is `remove` (KiCad's default) or `keep`. Up to 32 zones per draft. Two zones of different nets that overlap on one layer must have different priorities. Otherwise the draft is refused before KiCad runs.
+
+CircuitForge writes the outline and settings only. KiCad computes the fill: the draft runs `kicad-cli pcb drc --refill-zones --save-board` on a scratch copy and copies only the resulting fill polygons back into the candidate, matched by zone UUID. The candidate digest, the Follow view, the MCP image and a committed or manufactured board therefore carry the real fill. The usual DRC comparison then runs with refill. Any PCB draft on a board that already has zones refills them too, because moved parts and new tracks change the fill.
+
+Read `validation.zones`. Each zone lists its net, layer, clearance, pad connection, filled region count, area in mm², kept islands and fill regions that touch no pad, via or track of the zone net. Warnings are `empty_fill`, `islands_kept` (KiCad also reports `isolated_copper` warnings) and `unconnected_fill`. KiCad marks an island only when another region of the same zone is connected, so a zone touching nothing at all fills silently. The `unconnected_fill` check catches that case. It checks pad and via centres, their inscribed copper extent and track segments. Isolated or unconnected regions block commit and manufacturing unless the specific zone explicitly uses `keep`. Review apparent false positives around unusual pad geometry and thermal reliefs. Zone copper counts as a connection, so `validation.unrouted` can reach 0 with no tracks on the zone net. Thermal spokes cross the pad centre on both axes, and relief gaps sit at the pad corners. No zone editing tool exists in the workspace yet, and existing zones cannot be changed or removed through the API.
+
+Look in Library for default packages and pin maps. The LED and diode have cathode K on 1 and anode A on 2. Battery and polarized capacitor use 1 positive and 2 negative. Run checks flags suspected reversals across direct battery connections or paths through resistors and fuses. This advisory check cannot infer general circuit behavior. Saved legacy definitions can retain their old labels.
+
+Choose **Open exported board** after committing your routed design. With no draft changes, select **Manufacturing ZIP** in the inspector. Keep the sibling .circuitforge receipts with the project. Changes to saved files require a new checked export. This operation checks the commit digest, reruns KiCad DRC with schematic parity and ERC on an isolated snapshot, and requires no errors or reported missing connections. Both mask, silk and paste layers must be enabled. It produces a new ZIP beside the project, then asks where to save a copy (cancel keeps only the copy beside the project; **Save a copy…** in the receipt asks again). A ZIP made by an agent through cf_manufacture stays beside the agent's project. Review the Gerbers, drills, BOM, positions, warnings and ignored rules. Positions use mm and include both sides. DNP parts are excluded from assembly CSVs. Actual parts, fabrication rules and assembly conventions still need review.
+
+## Follow an agent live
+
+Open the same project the MCP server is bound to (for this checkout, `.mcp.json` binds `.lab/livenp6lfjho/Blank/Blank.kicad_pcb`), then choose **Follow agent**. The workspace becomes view only and polls the agent feed about every 150 ms in the source build. Rendering, KiCad checks and background-tab throttling can take longer.
+
+- Each MCP call appears in Activity (library reads, placed parts with values, wires, footprints picked by cf_layout, explicit placement counts for layouts and drafts, check results, unrouted count, polarity warnings, commits, manufacturing).
+- Placement appears as soon as cf_layout completes. While KiCad checks a draft, Follow can show the provisional schematic or copper. Wait for the checked draft event before relying on the result. Open Design checks for clickable layer changes, drill dimensions and routing warnings.
+- A staged cf_draft is shown read-only from its transaction candidate, on the schematic for sheet edits and on the PCB for layout, routes, moves or zones. 3D stays off for uncommitted drafts.
+- Zone drafts show their dashed outline first, then KiCad's fill once the refill finishes, before DRC completes. Agent views turn the Zones layer on. Design checks lists each zone with its fill and warnings. Click a zone row to center it.
+- The workspace tracks the version the agent is on (each event carries its board path). A commit or undo moves to the output; if the agent restarts on the original or another version of the same project, the follower switches there. This view-only move may go to any version of the open project (original folder or its exports) and nothing outside it; cf_open keeps its forward-only rule. 3D works on committed versions.
+- On start, Follow catches up to the agent's current version and any draft it staged there since, not to the last commit of an older chain.
+- Choose **Follow agent** again to stop. The workspace reloads its last committed project and editing returns.
+- A panel under the badge names the feed being watched and the age of its last event, or says the feed file does not exist or has no events yet. It shows the agent's current board (the latest commit output, otherwise the latest event's board) and reminds you that each commit writes a new `.cf-export-` folder, so the original board file never changes.
+- If another known project has newer agent activity, the panel names that project and offers **Open the project the agent is working on**, which opens the board from that feed's latest event and resumes following. Known projects are the launch board and a recent list (`CircuitForge/recent-projects.json` under LOCALAPPDATA, or `CIRCUITFORGE_CACHE_DIR`) that workspace opens and MCP server starts add to. No folders are scanned.
+
+The MCP server appends JSON lines for tool calls and progress events to `agent-feed.jsonl` in the project's `.circuitforge` store (rotated at 4 MB). It holds tool names, references, library names, values, counts, check results and paths, never file contents or keys. A single replaceable agent-preview.json beside the feed holds display geometry for live placement and checking. Treat that cache as project data. The feed is display only; transactions and their checks stay authoritative. Only events for projects sharing that store are shown.
+
+
+## Component values and properties (source build)
+
+Open `target/release/circuitforge.exe` and load `samples/Blank/Blank.kicad_pcb`. Choose Schematic, then Library and place a capacitor. Select it and enter `0.1uF` in Auto mode, or type `100` and choose nF. Check the preview for `100n`. A bare number in Auto means base units, so `100` alone means 100 farads. Expand Properties, enter X7R, 16V and an MPN, then click Set. Undo and Redo restore the value and properties together. Run checks and export a separate copy as usual.
+
+Library > Draft BOM groups the loaded schematic by value, footprint and MPN. It counts distinct references per group and omits DNP and non-BOM parts. Repeated sheets, unresolved references and variants can affect counts. Use the KiCad-generated BOM.csv in the manufacturing ZIP for review. A starter layout copies the fields from the saved netlist. Use Update PCB for an explicit synchronization preview.
+
+Ratings use strings such as 250mW, 1A, 5%, and -40..85 (degrees Celsius). Datasheet accepts HTTP(S) links. Verify ratings against the manufacturer's data. Omitted fields stay unchanged. Clearing saved fields is not supported.
+
+## Installed library search and placement (development build)
+
+Run `target/release/circuitforge.exe`. Choose **Open project > New circuit**, then **Schematic > Library**. The 15 built-ins open without an index. The first **KiCad** search scans the installation. Subsequent searches reuse cached metadata. Each page contains up to 25 matches. Search terms match the library ID, name, description, keywords, value, value kind or default footprint. Combine terms with spaces. An exact ID ranks first. Pin count is the full symbol count across units, including common pins once. The kind filter recognizes common Device families and built-ins. Other parts have text values.
+
+- Try `Device:C` with capacitance and 2 pins. Place the part, then enter `100nF` in the inspector. Generic numeric symbols such as R and C need a real value before checks.
+- Search for `Amplifier_Operational:LM358`. Place units 1 and 2, then unit 3 for the supplies. The editor chooses the first matching reference missing that unit. A repeated unit starts another package when no existing reference can accept it. Inspect the reference and actual pin names before wiring.
+- For `MCU_ST_STM32F0:STM32F030F4Px`, select alternate functions below the placement button before clicking Place. The pin functions list shows the definition for the selected unit. The inspector on the sheet shows the chosen functions.
+- Place `power:GND` or `power:VCC` on pins or wire ends. KiCad resolves global nets by the power symbols. A power label alone does not guarantee the rail is driven.
+- **Project** inspects embedded definitions on saved sheets. **Board** locates existing footprints. **Footprints** searches installed package names. Use the Properties selector to choose a checked footprint. Always verify the manufacturer drawing.
+
+New placements go on the root sheet. Run checks and review the separate export. Existing projects can render the embedded symbols without the external library. Alternate pin choices and unit selection are placement options. The canvas simplifies symbol graphics and omits alternate body styles. Polarity warnings use explicit terminal names and known battery circuits. They cannot establish intent or voltage compatibility.
+
+Point `KICAD10_SYMBOL_DIR` at the directory containing .kicad_sym files and `KICAD10_FOOTPRINT_DIR` at the directory containing .pretty folders to override discovery. Otherwise CircuitForge looks relative to the KiCad CLI and in standard Linux locations. The index lives under `CircuitForge/kicad-10.0` in LOCALAPPDATA or the Linux user cache. Set `CIRCUITFORGE_CACHE_DIR` to override its parent. Symbol paths, sizes and modification times and footprint directory metadata invalidate it. Only footprint names are cached. Cache write failures leave the in-memory index usable.
+
+## Verified packages (17 December development build)
+
+Select a symbol on a schematic, expand Properties and choose Footprint. Check the F.Fab outline estimate and minimum pad-center spacing, then click Set. A 0402 part needs careful assembly. Current source checks the installed .kicad_mod and allows several pads for one pin on the same net. It skips unnumbered non-plated holes and non-copper apertures. Check pin functions, polarity, land pattern and the manufacturer drawing yourself. An inherited library footprint can be unverified until checked. The template layout accepts 1 to 40 single-unit parts with connected or explicitly flagged unused pins on one sheet including installed parts with verified packages. Global power symbols are excluded from the board count.
+
+## Linked PCB updates and batch edits
+
+
+1. Open an exported CircuitForge layout and switch to Schematic. Select a symbol. Expand **Apply to more parts** and tick the other unlocked parts you want to edit. Change the value, package or properties. Choose parts with the same library ID for a shared footprint. Click **Set** once. Undo or redo the group together.
+2. Choose **Update PCB** to check both files and review each change by reference. Hover a row for its schematic UUID. Check the old and new values, properties and packages and the number of unrouted connections. Close the dialog and inspect the issues. The canvas continues to show the current board until you reopen the export.
+3. **Export copy** is available only for an allowed transaction. A package swap keeps the footprint origin and rotation, which can leave tracks short of pads. CircuitForge does not reroute them. A new disconnection blocks export. Adjust the design and run Update PCB again. Regular Run checks is a separate schematic-only check for sheet changes and replaces the preview.
+
+The first synchronization path supports boards in format 20241229 made with the single-sheet starter layout, with at least one matching root UUID, one to forty connected single-unit parts, explicit pad numbering and quarter-turn poses. Existing linked parts use their saved positions. Newly added parts use starter positions and may conflict with existing geometry. Removal applies only to symbols explicitly removed in the same draft. Unknown board-only items remain untouched. Protected changes, including changes to locked, grouped or back-side footprints, are rejected. Sync cannot be combined with manual placement or routing in one transaction. Existing copper, zone outlines and unrelated footprints stay in place. KiCad may refill zones after geometry changes.
+
+## Draft recovery (development build)
+
+Pending edits are saved automatically shortly after each change, beside the project's transactions rather than inside the project. If the workspace closes or crashes, reopening the same project offers to restore the draft as a single undo step. If the project changed on disk since the draft was made, CircuitForge will not merge it: choose OK to discard it or Cancel to keep the file and pause autosave for that session. Exporting a checked copy keeps the draft, and the restore prompt then says where it was exported. Undo back to the saved state, or Discard all, removes the saved draft.
