@@ -3,7 +3,7 @@
 ; MCP tasks always target the original Windows user, including all-users installs.
 
 #define AppName "CircuitForge"
-#define AppVersion "0.4.1"
+#define AppVersion "0.4.2"
 #define AppExe "CircuitForge.exe"
 
 [Setup]

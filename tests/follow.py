@@ -1,8 +1,8 @@
-"""Follow agent: the workspace mirrors an MCP build live, view only.
+"""Agent activity: the workspace mirrors an MCP build live and view only, by itself.
 
 Usage: python tests/follow.py [exe] [fresh output dir]
-Starts an MCP server and a workspace on the same fresh Blank copy, enables
-Follow agent, builds the battery / 330 ohm / LED circuit over MCP and checks the
+Starts an MCP server and a workspace on the same fresh Blank copy,
+builds the battery / 330 ohm / LED circuit over MCP and checks the
 workspace shows each staged draft and commit without any workspace action.
 """
 
@@ -45,10 +45,9 @@ try:
         page = browser.new_page(viewport={"width": 1440, "height": 880})
         page.goto(url)
         wait(page, "() => typeof model !== 'undefined' && model && model.path", "workspace load")
-        page.click("#follow")
-        wait(page, "() => following && !document.getElementById('followBadge').hidden", "follow on")
-        assert page.is_disabled("#check") and page.is_disabled("#chat"), "follow must be view only"
-        assert page.evaluate("() => chosen === null"), "follow starts with nothing selected"
+        assert page.locator("#follow, #review, #autoroute, #check").count() == 0
+        assert page.inner_text("#file") == board.stem
+        wait(page, "() => !busy && !recovering && !following", "idle workspace is editable")
 
         rpc(
             "initialize",
@@ -56,6 +55,7 @@ try:
         )
         lib = {d["lib"].split(":")[1]: d for d in tool("cf_inspect", query="library", full=True)["symbols"]}
         wait(page, "() => historyLog.some(r => r[1].startsWith('Agent read library'))", "library event")
+        assert page.is_visible("#followBadge") and not page.evaluate("following"), "reading must not lock the editor"
         rev = tool("cf_inspect", query="summary")["revision"]
 
         parts = {
@@ -92,6 +92,8 @@ try:
         # Staged, uncommitted schematic appears read-only.
         wait(page, "() => model.follow === 'draft' && sch && docs[0].symbols.length === 3", "schematic draft shown on the sheet")
         assert page.evaluate("window.sawSheet")
+        assert page.is_disabled("#save") and page.is_disabled("#chat"), "view only while the agent works"
+        assert page.evaluate("() => chosen === null")
         assert any("placed BT1 Battery 3V" in r for r in page.evaluate("() => historyLog.map(r => r[1])"))
         assert page.is_disabled("#three"), "3D must stay off for an uncommitted draft"
         page.screenshot(path=str(root / "follow-draft.png"))
@@ -156,10 +158,13 @@ try:
         reviewer = browser.new_page()
         reviewer.goto(url)
         wait(reviewer, "() => typeof model !== 'undefined' && model && model.path", "reviewer ready")
+        # Opened late, a window catches up. Its own proposal is then kept while the agent goes on.
+        wait(reviewer, "() => following && model.follow === 'draft'", "late window catches up")
+        wait(reviewer, "() => !following && !busy && !model.follow", "agent idle, saved project back", 40000)
         assert reviewer.evaluate("() => model.revision") == sch["digest"]
-        reviewer.click("#review")
-        reviewer.fill("#tx", pcb["transaction"])
-        reviewer.click("#lookup button")
+        assert reviewer.is_hidden("#followBadge")
+        stage = {k: v for k, v in draft_args.items() if k != "revision"}
+        reviewer.evaluate("options => stageBoard(options, 'Staging')", stage)
         wait(reviewer, "() => preview?.copper && !busy && scene.vias.length === 2", "via review")
         assert reviewer.is_enabled("#save") and reviewer.is_disabled("#route")
         assert "F.Cu to B.Cu / drill 0.4 mm" in reviewer.locator("#events").inner_text()
@@ -250,7 +255,6 @@ try:
             late = browser.new_page(viewport={"width": 1200, "height": 800})
             late.goto(url)
             wait(late, "() => typeof model !== 'undefined' && model && model.path", "second workspace load")
-            late.click("#follow")
             wait(late, "() => following && model.follow === 'draft' && docs[0].symbols.length === 4", "catch-up to restart")
             foreign = str(Path("samples/Probe/Probe.kicad_pcb").resolve()).replace("\\", "/")
             err = late.evaluate("p => api('agent_open', {path: p}).then(() => '', e => e.message)", foreign)
@@ -259,11 +263,10 @@ try:
             restarted.stdin.close()
             restarted.wait(timeout=10)
 
-        page.click("#follow")
         # The badge hides before the asynchronous saved-project reload completes.
-        wait(page, "() => !following && !busy && document.getElementById('followBadge').hidden", "follow off and saved project reloaded")
+        wait(page, "() => !following && !busy && document.getElementById('followBadge').hidden", "agent stopped and saved project reloaded", 40000)
         assert page.evaluate("() => model.revision") == base, "stop shows the version the agent is on"
-        assert not page.is_disabled("#check"), "editing returns after following"
+        assert page.is_enabled("#library"), "editing returns when the agent stops"
         browser.close()
     assert not list(root.glob("*.cf-export-*")), "live commits stay in the project folder"
     print("PASS follow agent: library, schematic draft and commit, footprints, routed PCB draft and commit, filled ground zone draft and commit, agent restart, catch-up, project scope, view only, stop", final)

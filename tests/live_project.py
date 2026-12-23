@@ -94,6 +94,7 @@ try:
             assert str(folder) in data.get("board", ""), data
             return folder, data
 
+        page.wait_for_selector("#chooser[open]")
         first, a = create("Demo")
         page.click("#open")
         page.click("#blank")

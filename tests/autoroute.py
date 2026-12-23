@@ -24,21 +24,14 @@ try:
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("dialog", lambda dialog: dialog.accept())
         page.goto(url)
-        button = page.locator("#autoroute")
-        expect(button).to_be_enabled(timeout=60000)
-        button.click()
+        expect(page.locator("#three")).to_be_enabled(timeout=60000)
         advanced = os.getenv("CIRCUITFORGE_TEST_LOGGER") == "1"
+        options = {"passes": 5}
         if advanced:
-            page.select_option("#stackCount", "4")
-            page.check("#pairOn")
-            page.check("#lengthOn")
-            page.select_option("#pairLayer", "In1.Cu")
-            for key, value in {"posFrom":"U5.6", "posTo":"U1.14", "negFrom":"U5.4", "negTo":"U1.13", "lengthNet":"/CC1", "lengthTarget":"14", "passCount":"10"}.items():
-                page.fill("#"+key, value)
-            assert page.locator("#routeSetup").evaluate("d => d.scrollWidth <= d.clientWidth")
-            assert page.locator("#pairGap").bounding_box()["width"] > 120
-            page.screenshot(path=root / "constraints.png")
-        page.click("#routeStart")
+            pair = dict(positive=["U5.6", "U1.14"], negative=["U5.4", "U1.13"], gap_nm=250000, max_skew_nm=50000, layer="In1.Cu")
+            length = dict(net="/CC1", target_nm=14000000, tolerance_nm=50000)
+            options = dict(passes=10, copper_layers=4, constraints=dict(pairs=[pair], lengths=[length]))
+        page.evaluate("autoroute => stageBoard({autoroute}, 'Routing')", options)
         expect(page.locator("#save")).to_be_enabled(timeout=180000)
         result = page.evaluate("preview.validation")
         assert result["autoroute"]["backend"] == "native-rust"
@@ -53,7 +46,7 @@ try:
             expect(page.locator("#layers")).to_contain_text("In1.Cu")
         page.screenshot(path=root / "autoroute.png")
         page.locator("#reject").click()
-        expect(button).to_be_enabled(timeout=30000)
+        expect(page.locator("#reject")).to_be_hidden(timeout=30000)
         assert page.evaluate("scene.tracks.length") == 0
         assert hashlib.sha256(board.read_bytes()).digest() == before
         assert not errors, errors

@@ -83,7 +83,7 @@ try:
             page.locator("#" + k).click()
 
         def wait():
-            expect(page.locator("#check")).to_be_enabled(timeout=270000)
+            expect(page.locator("#open")).to_be_enabled(timeout=270000)
 
         def grab(k):
             page.wait_for_timeout(300)
@@ -101,7 +101,7 @@ try:
             page.fill("#path", str(p))
             page.click("#loadpath button")
             wait()
-            expect(page.locator("#file")).to_contain_text(p.name)
+            expect(page.locator("#file")).to_have_text(p.stem)
 
         def save():
             """Save in place: same folder, no receipt, nothing pending."""
@@ -116,7 +116,7 @@ try:
             print(page.locator("#messages .bubble").last.inner_text(), flush=True)
 
         def check(allowed):
-            click("check")
+            click("issues")
             wait()
             print(
                 page.locator("#result").inner_text(),

@@ -213,7 +213,7 @@ function listChanges(row) {
 }
 function commitEdit(label, fn, assistant = false) {
   if (preview?.copper) return say('Discard or reject the proposal before editing.');
-  if (following) return say('Stop following the agent to edit.');
+  if (following) return say('The agent is working. You can edit when it stops.');
   if ((busy && !assistant) || drag) return;
   const from = snapshot();
   exportedTo = null;
@@ -1497,7 +1497,7 @@ function useLayout(data) {
   $('components').click();
 }
 $('generate').onclick = () => {
-  if (pendingCount()) return say('Run checks and save the schematic before creating a PCB.');
+  if (pendingCount()) return say('Save the schematic before creating a PCB.');
   if (
     !confirm(
       'Create a draft with KiCad library footprints? Verify pad pitch and actual parts before using this layout.',

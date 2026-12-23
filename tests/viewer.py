@@ -32,7 +32,7 @@ try:
         address = server.stdout.readline().strip()
         key = address.split("#")[1]
         page.goto(address)
-        expect(page.locator("#check")).to_be_enabled()
+        expect(page.locator("#open")).to_be_enabled()
         assert not any(
             x in paths for x in ["viewer.js", "board.glb", "three.module.js"]
         )

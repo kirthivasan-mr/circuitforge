@@ -2,7 +2,7 @@
 
 ## Run it
 
-Open a placed, unrouted board. To repeat the test from the placed board, use the launcher with the path to an unrouted PCB. You can also choose Open project inside CircuitForge. Click **Autoroute**, inspect the copper and Design checks, then export a separate copy or reject the proposal. Reviewing a routed proposal clears the editor's undo history. Save important edits first.
+Open a placed, unrouted board. To repeat the test from the placed board, use the launcher with the path to an unrouted PCB. You can also choose Open project inside CircuitForge. Ask your agent to route it with `cf_draft.autoroute`. The editor has no Autoroute button. Inspect the copper and Design checks afterwards.
 
 The in-process router requires no network, service, API key, Python, Java or Freerouting executable. The CircuitForge application still uses KiCad CLI for validation. The browser interface calls the same Rust draft operation as CLI and MCP. The root executable, old installers and registered MCP host are older builds.
 
@@ -28,7 +28,7 @@ The example above uses PowerShell 7. The optional `width_nm` selects track width
 
 ## Four-layer logger trial
 
-Open the Placed input in the launcher and select **Autoroute**. Select four layers and ten passes. Enable a pair from U5.6 to U1.14 and U5.4 to U1.13 on In1.Cu with 0.25 mm gap and 0.05 mm maximum skew. Enable a 14 mm target for /CC1 with 0.05 mm tolerance. These settings exercise the solver. They are not electrical specifications.
+Route the Placed input with `cf_draft.autoroute`. Use four layers and ten passes. Enable a pair from U5.6 to U1.14 and U5.4 to U1.13 on In1.Cu with 0.25 mm gap and 0.05 mm maximum skew. Enable a 14 mm target for /CC1 with 0.05 mm tolerance. These settings exercise the solver. They are not electrical specifications.
 
 Use the same checked draft from PowerShell 7 after setting `$exe`, `$board` and `$rev` above.
 
@@ -53,7 +53,7 @@ The native run finished after three passes with 355 front, 40 In1, 12 In2 and 84
 
 ## Incremental routing
 
-Use **Autoroute** on a partially wired board to close open connections. Existing axial and 45° tracks and uniform through vias on the 50 µm grid relative to the board origin (lower coordinate corner of the outline) stay fixed. Each must belong to a named net with at least two pads. The router groups connected copper and prioritizes dangling tips. Use pair and length constraints only on nets with no prior copper. Existing lengths are not automatically inferred or enforced.
+Use `autoroute` on a partially wired board to close open connections. Existing axial and 45° tracks and uniform through vias on the 50 µm grid relative to the board origin (lower coordinate corner of the outline) stay fixed. Each must belong to a named net with at least two pads. The router groups connected copper and prioritizes dangling tips. Use pair and length constraints only on nets with no prior copper. Existing lengths are not automatically inferred or enforced.
 
 The report separates new copper from `preserved` counts. KiCad checks the combined board. Connectivity is approximated on grid centerlines, so inspect tracks ending away from pad centers and overlapping copper carefully. An already connected board with nothing to add returns a diagnostic.
 

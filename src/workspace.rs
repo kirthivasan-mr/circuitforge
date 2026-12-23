@@ -289,21 +289,8 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
         let mut scene = next.scene()?;
         scene["open_sheet"] = json!(file.ends_with(".kicad_sch") || v["file"] == "new");
         crate::active::publish(&next, &scene["revision"])?;
-        next.remember();
         *p = Some(next);
         return Ok(scene);
-    }
-    if op == "agent_status" {
-        // Follow mode: which feed is watched, and newer agent feeds of other known projects.
-        let current = p.as_ref().context("Open a project first")?;
-        let mut open = current.feed_status();
-        let at = open["agent_board"].as_str().map(str::to_owned);
-        open["this_project"] = json!(at.is_some_and(|b| current.open_family(&b).is_ok()));
-        let others = current.other_feeds(&[PathBuf::from(initial)]);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis() as u64;
-        return Ok(json!({"open": open, "others": others, "now": now}));
     }
     if op == "fab_save" {
         // Copy a manufacturing ZIP generated beside the open project to a place the user picks.

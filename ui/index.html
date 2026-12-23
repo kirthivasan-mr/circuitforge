@@ -23,16 +23,12 @@
           <circle cx="26" cy="21" r="3" /></svg
         >CircuitForge
       </div>
-      <button id="open" data-i="folder">Open project</button><span class="slash">/</span
+      <button id="open" data-i="folder" disabled>Open project</button><span class="slash">/</span
       ><strong id="file">PCB editor</strong><small id="dirty"></small>
       <div class="grow"></div>
-      <button id="follow" data-i="eye" title="Watch an MCP agent build this project live (view only)">Follow agent</button
-      ><button id="mcp" data-i="net" title="Let Claude, Codex, Cursor and other coding agents work on this project">Connect agents</button
+      <button id="mcp" data-i="net" title="Let Claude, Codex, Cursor and other coding agents work on this project">Connect agents</button
       ><button id="chat" data-i="spark">AI chat</button
-      ><button id="review" data-i="net" title="Review a CLI or MCP transaction">Agent review</button
-      ><button id="autoroute" title="Route an unrouted PCB locally in Rust" disabled>Autoroute</button
-      ><button id="check" data-i="shield" disabled>Run checks</button
-      ><button id="save" class="primary" data-i="export" disabled>Save project</button>
+      ><button id="save" class="primary" data-i="export" title="Run KiCad checks and save when they pass" disabled>Save project</button>
       <div id="winctl" hidden>
         <button id="winMin" title="Minimize" aria-label="Minimize"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="1.4"><path d="M2 7h10" /></svg></button
         ><button id="winMax" title="Maximize" aria-label="Maximize"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4"><path id="winMaxIcon" d="M2.5 2.5h9v9h-9z" /></svg></button
@@ -134,20 +130,14 @@
         <div class="stage grow">
           <canvas></canvas>
           <div id="hint"></div>
-          <div id="followBadge" hidden><span class="pulse"></span><b>Following agent</b><span id="followState"></span></div>
-          <div id="followInfo" hidden>
-            <div id="feedWatch"></div>
-            <div id="feedBoard"></div>
-            <div class="note">Checked commits update this folder. History is stored in .circuitforge.</div>
-            <div id="feedOther" hidden><span id="feedOtherText"></span><button id="feedOpen">Open the project the agent is working on</button></div>
-          </div>
+          <div id="followBadge" hidden><span class="pulse"></span><b>Agent working</b><span id="followState"></span></div>
           <div class="axes"><b>Y</b><span>X</span></div>
           <div id="scale"></div>
         </div>
         <div class="bottom">
           <div class="gutter gy" id="bottomGutter"></div>
           <div class="tabs">
-            <button class="active" id="activity">Activity</button><button id="issues">Design checks</button
+            <button class="active" id="activity">Activity</button><button id="issues" title="Run KiCad design checks">Design checks</button
             ><button id="erc" title="Check saved schematic in KiCad">ERC</button
             ><button id="changes">Changes</button>
             <div class="grow"></div>
@@ -256,51 +246,6 @@
       </details>
       <form id="mcpForm" method="dialog"><button type="button" id="connectAgents" class="primary">Connect</button><button id="mcpClose">Close</button></form>
     </dialog>
-    <dialog id="agent">
-      <h2>Review agent proposal</h2>
-      <p>
-        Enter a preview transaction ID from CircuitForge CLI or MCP for this saved project. Review placements, copper
-        and KiCad findings before exporting.
-      </p>
-      <form id="lookup">
-        <input id="tx" placeholder="Transaction ID" required pattern="[a-fA-F0-9]{64}" /><button>Load</button>
-      </form>
-      <button id="dismiss">Cancel</button>
-    </dialog>
-    <dialog id="routeSetup">
-      <form id="routeForm">
-        <h2>Route PCB locally</h2>
-        <p>Existing tracks, arcs and vias stay fixed on or off the grid. Any closed board outline with cutouts is supported. Opening the proposal clears the undo history. All dimensions below are in mm.</p>
-        <p id="classSummary" class="classSummary"></p>
-        <div class="ruleFields">
-          <label>Copper layers<select id="stackCount"><option value="">Keep existing</option><option>4</option><option>6</option><option>8</option></select></label>
-          <label>Routing passes<input id="passCount" type="number" min="1" max="100" value="5" required></label>
-        </div>
-        <label class="ruleToggle"><input type="checkbox" id="pairOn"> Differential pair</label>
-        <fieldset id="pairFields" class="ruleFields" hidden disabled>
-          <label>Positive from<input id="posFrom" placeholder="U5.6" required></label>
-          <label>Positive to<input id="posTo" placeholder="U1.14" required></label>
-          <label>Negative from<input id="negFrom" placeholder="U5.4" required></label>
-          <label>Negative to<input id="negTo" placeholder="U1.13" required></label>
-          <label>Pair layer<select id="pairLayer"></select></label>
-          <label>Trace gap<input id="pairGap" type="number" step="any" min="0.01" value="0.25" required></label>
-          <label>Maximum skew<input id="maxSkew" type="number" step="any" min="0" value="0.05" required></label>
-          <label>Target length<input id="pairTarget" type="number" step="any" min="0.01" placeholder="Match longer leg"></label>
-        </fieldset>
-        <label class="ruleToggle"><input type="checkbox" id="lengthOn"> Tune a two-pad net</label>
-        <fieldset id="lengthFields" class="ruleFields" hidden disabled>
-          <label>Net name<input id="lengthNet" placeholder="/CC1" required></label>
-          <label>Target length<input id="lengthTarget" type="number" min="0.01" step="any" placeholder="14" required></label>
-          <label>Tolerance<input id="lengthTolerance" type="number" min="0" step="any" value="0.05" required></label>
-        </fieldset>
-        <label class="ruleToggle">Power planes<select id="planeMode"><option value="">None</option><option value="auto">Automatic: ground and busiest supply on inner layers</option><option value="list">Specify net and layer</option></select></label>
-        <fieldset id="planeFields" class="ruleFields" hidden disabled>
-          <label>Planes<input id="planeList" placeholder="GND:In1.Cu, +3V3:In2.Cu" required pattern="\s*[^:,]+:(B|In[1-6])\.Cu(\s*,\s*[^:,]+:(B|In[1-6])\.Cu)*\s*"></label>
-        </fieldset>
-        <p>Plane nets are fanned out to through vias and filled by KiCad. Existing inner-layer pours are kept as planes. Lengths follow trace centerlines and exclude via barrels. Check the stackup and impedance separately.</p>
-        <div class="ruleActions"><button type="button" id="routeCancel">Cancel</button><button id="routeStart" class="primary">Route and check</button></div>
-      </form>
-    </dialog>
     <dialog id="fabSetup">
       <h2>Fabrication profile</h2>
       <p>Stage board minimums and a proposed finish. Existing stricter minimums stay in effect. Confirm these generic settings with your fabricator.</p>
@@ -389,7 +334,7 @@
       <button id="forgetProvider">Clear session settings</button>
       <p>
         AI mode sends your message, recent chat and a compact design summary to the configured endpoint.
-        Responses can only edit the draft. Review Changes before running checks.
+        Responses can only edit the draft. Review Changes before saving.
       </p>
       <p>
         Offline commands work without a model. Try “build a voltage divider”, “set R1 to 22k”, “connect R1.2

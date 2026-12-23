@@ -2,6 +2,7 @@
 
 import private  # noqa: F401
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -66,7 +67,7 @@ try:
         page.goto(server.stdout.readline().strip())
 
         def wait():
-            expect(page.locator("#check")).to_be_enabled(timeout=120000)
+            expect(page.locator("#open")).to_be_enabled(timeout=120000)
 
         def at(x, y):
             return page.evaluate(
@@ -96,12 +97,12 @@ try:
             page.fill("#path", str(board))
             page.click("#loadpath button")
             wait()
-            expect(page.locator("#file")).to_contain_text(board.parent.name)
+            expect(page.locator("#file")).to_have_attribute("title", re.compile(re.escape(board.parent.name)))
             page.click("#fit")
             page.select_option("#snap", "1")
 
         def check():
-            page.click("#check")
+            page.click("#issues")
             wait()
             print(page.locator("#result").inner_text(), flush=True)
             return page.evaluate("preview?.validation")
@@ -212,15 +213,8 @@ try:
 
         # Between two pads the ends stay on the pads.
         load(straight)
-        # An agent draft that only edits copper opens as a proposal, read only.
-        tx = page.evaluate(
-            """id=>api('draft',{draft:{revision:model.revision,moves:[],routes:[],sheets:[],
-              copper:{tracks:[{id,width_nm:600000}]}}}).then(d=>d.transaction)""",
-            uid(1),
-        )
-        page.click("#review")
-        page.fill("#tx", tx)
-        page.locator("#lookup button").last.click()
+        # A staged proposal that only edits copper opens read only.
+        page.evaluate("id=>stageBoard({copper:{tracks:[{id,width_nm:600000}]}},'Staging')", uid(1))
         until(page, "preview?.copper && scene.tracks[0].width === 0.6")
         tap(30, 18)
         expect(page.locator("#info")).to_contain_text("Read only")

@@ -10,10 +10,6 @@ tiny=shutil.copytree('samples/TinyTapeout',root/'TinyTapeout')/'tinytapeout-demo
 probe=shutil.copytree('samples/Probe',root/'Probe')/'Probe.kicad_pcb'
 original=probe.read_bytes(),tiny.read_bytes()
 server=subprocess.Popen([exe,'--serve',tiny],stdout=subprocess.PIPE,text=True)
-mcp=subprocess.Popen([exe,'mcp'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding='utf8')
-def agent(name,**kw):
-    print(json.dumps(dict(jsonrpc='2.0',id=1,method='tools/call',params=dict(name='cf_'+name,arguments=kw))),file=mcp.stdin,flush=True)
-    return json.loads(mcp.stdout.readline())['result']['structuredContent']
 try:
     url=server.stdout.readline().strip()
     with sync_playwright() as pw:
@@ -24,7 +20,7 @@ try:
         page.on('dialog',lambda d:d.accept())
         page.goto(url)
         def click(k): page.locator('#'+k).click()
-        def wait(): expect(page.locator('#check')).to_be_enabled(timeout=270000)
+        def wait(): expect(page.locator('#open')).to_be_enabled(timeout=270000)
         def grab(name): page.screenshot(path=root/(name+'.png'))
         def loosen():
             # Shift drags TP1 from (20, 18) to (20, 23) without its track.
@@ -61,7 +57,7 @@ try:
         assert page.locator('#x').input_value()=='150.5'
         page.locator('#x').fill('155.5')
         click('apply')
-        click('check')
+        click('issues')
         wait()
         print(page.locator('#result').inner_text(),flush=True)
         assert page.evaluate('!preview.validation.allowed && preview.validation.baseline_errors>0')
@@ -70,8 +66,8 @@ try:
         click('open')
         page.locator('#path').fill(str(probe.with_suffix('.kicad_pro')))
         page.locator('#loadpath button').click()
-        expect(page.locator('#file')).to_contain_text('Probe.kicad_pcb')
-        click('check')
+        expect(page.locator('#file')).to_have_text('Probe')
+        click('issues')
         wait()
         assert page.evaluate('preview.validation.baseline_errors===0')
         expect(page.locator('#save')).to_be_disabled()
@@ -84,10 +80,9 @@ try:
         click('undo')
         expect(page.locator('#x')).to_have_value('20')
         click('redo')
-        click('check')
-        wait()
+        # One click checks the draft and saves it.
         expect(page.locator('#save')).to_be_enabled()
-        grab('checked')
+        assert page.evaluate('!preview')
         click('save')
         wait()
         expect(page.locator('#dirty')).to_be_empty()
@@ -95,28 +90,19 @@ try:
         assert probe.read_bytes()==moved and not list(root.glob('*.cf-export-*'))
         expect(page.locator('#x')).to_have_value('30')
         loosen()
-        click('check')
+        click('save')
         wait()
+        assert probe.read_bytes()==moved
         expect(page.locator('#save')).to_be_disabled()
         assert 'Missing connection' in page.locator('#events').inner_text()
         grab('blocked')
         click('undo')
-        data=agent('inspect',query='footprints',filter='TP3')
-        tx=agent('preview',revision=data['revision'],id=data['items'][0]['id'],x_nm=31000000,y_nm=28000000)['transaction']
-        click('review')
-        page.locator('#tx').fill(tx)
-        page.locator('#lookup button').click()
-        expect(page.locator('#x')).to_have_value('31')
-        expect(page.locator('#save')).to_be_enabled()
-        click('reject')
-        expect(page.locator('#x')).to_have_value('30')
-        wait()
-        assert agent('transaction',transaction=tx,action='status')['aborted']
-        print('PASS agent proposal loaded, reviewed and aborted by workspace')
+        page.locator('#filter').fill('TP3')
+        page.locator('#list button').first.click()
         page.locator('#x').fill('32')
         click('apply')
         loosen()
-        click('check')
+        click('issues')
         wait()
         assert page.evaluate('edits().length===2 && !preview.validation.allowed')
         print('PASS batch draft blocked as a unit')
@@ -124,6 +110,5 @@ try:
         print('PASS: Tiny Tapeout, layers, search, net, Probe DRC, drag, undo/redo, in-place save, blocked disconnection, untouched original')
         browser.close()
 finally:
-    mcp.kill()
     server.terminate()
     server.wait(timeout=10)

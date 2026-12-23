@@ -54,7 +54,7 @@ def session(pw, answer):
 
     page.on("dialog", dialog)
     page.goto(server.stdout.readline().strip())
-    expect(page.locator("#check")).to_be_enabled(timeout=120000)
+    expect(page.locator("#open")).to_be_enabled(timeout=120000)
     return server, browser, page, asked
 
 

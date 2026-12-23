@@ -1,4 +1,4 @@
-CircuitForge 0.4.1
+CircuitForge 0.4.2
 
 Windows 10 or 11, 64-bit. WebView2 is recommended.
 Install KiCad 10.0.8 or 10.0.9 with the standard libraries for checks,

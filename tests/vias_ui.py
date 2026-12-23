@@ -3,6 +3,7 @@
 import private  # noqa: F401
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -59,7 +60,7 @@ try:
         page.goto(server.stdout.readline().strip())
 
         def wait():
-            expect(page.locator("#check")).to_be_enabled(timeout=120000)
+            expect(page.locator("#open")).to_be_enabled(timeout=120000)
 
         def at(x, y):
             return page.evaluate(
@@ -82,11 +83,11 @@ try:
             page.fill("#path", str(board))
             page.click("#loadpath button")
             wait()
-            expect(page.locator("#file")).to_contain_text(board.parent.name)
+            expect(page.locator("#file")).to_have_attribute("title", re.compile(re.escape(board.parent.name)))
             page.click("#fit")
 
         def check():
-            page.click("#check")
+            page.click("#issues")
             wait()
             state = page.evaluate("preview?.validation")
             print(page.locator("#result").inner_text(), flush=True)

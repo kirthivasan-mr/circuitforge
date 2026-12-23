@@ -494,8 +494,6 @@ pub fn serve(mut p: Option<Project>) -> Result<()> {
     let live = p.is_none();
     if live {
         p = crate::active::current().ok()
-    } else if let Some(p) = &p {
-        p.remember()
     }
 
     for line in io::stdin().lock().lines() {

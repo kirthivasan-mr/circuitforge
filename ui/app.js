@@ -137,7 +137,7 @@ function events() {
     const e = electrical;
     row(
       'Schematic',
-      e.errors + ' errors in ' + e.total + ' findings on the saved schematic. Use Run checks for draft ERC.',
+      e.errors + ' errors in ' + e.total + ' findings on the saved schematic. Design checks covers draft edits.',
       e.errors ? 'bad' : 'good',
     );
     for (const f of e.polarity || []) row("Polarity", f.description, "bad");
@@ -154,7 +154,7 @@ function events() {
     }
   }
   if (tab === 'issues') {
-    if (!preview) return void row('DRC', 'Run checks to see design findings.');
+    if (!preview) return void row('DRC', 'Open Design checks to run KiCad on this design.');
     const v = preview.validation;
     row(
       'KiCad ' + v.kicad,
@@ -272,7 +272,12 @@ function switchTab(t) {
   for (const k of ['issues', 'activity', 'changes', 'erc']) $(k).classList.toggle('active', k === t);
   events();
 }
-for (const k of ['issues', 'activity', 'changes']) $(k).onclick = () => switchTab(k);
+for (const k of ['activity', 'changes']) $(k).onclick = () => switchTab(k);
+// Opening the tab runs the checks when there is no current result.
+$('issues').onclick = () => {
+  switchTab('issues');
+  if (model && !preview && !following && !viewerSession) task('Running KiCad design checks…', checkDesign);
+};
 $('expand').onclick = () => document.querySelector('.bottom').classList.toggle('large');
 function active(p) {
   return !following && !preview?.copper && p && !p.has_outline && !p.grouped && !p.locked && ['F.Cu', 'B.Cu'].includes(p.layer) && p.id;
@@ -332,17 +337,16 @@ function controls() {
   $('state').textContent = busy ? 'Working…' : model ? (n ? 'Draft' : 'Saved project') : 'No project';
   $('dirty').textContent = n ? n + ' pending' : '';
   $('erc').disabled = busy || !model?.schematics?.length;
-  $('review').disabled = busy || !model || !!n;
   $('reject').hidden = !preview?.agent || preview?.published;
   $('reject').textContent = preview?.profileEdit ? 'Reject profile' : 'Reject agent proposal';
   $('reject').disabled = busy;
   $('undo').disabled = busy || !past.length;
   $('redo').disabled = busy || !future.length;
-  $('autoroute').disabled = busy || !model || following || !!viewerSession || !!preview?.agent ||
-    !!sheetChanges().length || !!routes.length || !!copperCount();
-  $('check').disabled = busy || !model || !!preview?.agent;
+  // Save runs the checks itself. After a blocked result it waits for the next edit,
+  // except that sheet edits can still be saved without a blocked PCB update.
   $('save').disabled =
-    busy || !n || preview?.published || !preview?.transaction || !preview.validation.allowed;
+    busy || !n || preview?.published ||
+    (!!preview?.transaction && !preview.validation.allowed && !(preview.validation.pcb_diff && pendingCount()));
   $('fabRules').disabled = busy || !model || following || !!viewerSession || !!n || !!preview?.agent;
   $('manufacture').disabled = busy || !!n || !model;
   $('manufacture').hidden = !model;
@@ -354,16 +358,15 @@ function controls() {
       busy || !(sch ? editableSymbol() : active(chosen));
   studioControls();
   $('three').disabled = busy || !model || ['draft', 'preview'].includes(model.follow);
-  $('follow').disabled = busy || !model;
   if (preview?.copper) {
     for (const id of ['chat', 'route', 'library', 'three', 'generate']) $(id).disabled = true;
   }
   if (following)
-    for (const id of ['check', 'save', 'reset', 'review', 'chat', 'open', 'manufacture', 'apply', 'x', 'y', 'generate', 'rotate', 'delete', 'route', 'library', 'value', 'undo', 'redo'])
+    for (const id of ['save', 'reset', 'chat', 'manufacture', 'apply', 'x', 'y', 'generate', 'rotate', 'delete', 'route', 'library', 'value', 'undo', 'redo'])
       if ($(id)) $(id).disabled = true;
   if (following) $('editValue').querySelector('button').disabled = true;
   if (viewerSession) {
-    for (const id of ['check','save','chat','review']) $(id).disabled = true;
+    for (const id of ['save','chat']) $(id).disabled = true;
   }
   events();
 }
@@ -918,11 +921,11 @@ function invalidate() {
   $('result').textContent = generated
     ? 'Starter layout. Route all nets and verify package sizes.'
     : pendingCount()
-      ? 'Run checks before saving. ' +
+      ? 'Saving runs KiCad checks first. ' +
         (sheetChanges().length
           ? 'Schematic changes do not update PCB nets or footprints.'
           : 'Tracks follow the parts you move.')
-      : 'Edits stay in a draft. Save the checked project to keep changes.';
+      : 'Edits stay in a draft until you save the project.';
   inspect();
   paint();
   autosave();
@@ -1107,28 +1110,6 @@ function buildParts(data) {
     parts[0];
   for (const p of parts) for (const pad of p.pads) pad.oa = pad.angle;
 }
-let liveOffset=0, polling=false;
-setInterval(async () => {
-  const current=model;
-  const blocked=()=> !current || current!==model || busy || following || recovering || drag || viewerSession || preview || pendingCount();
-  if (polling || blocked()) return;
-  polling=true;
-  try {
-    const feed=await api('agent_feed',{after:liveOffset});
-    if (blocked()) return;
-    if (feed.events.some(e=>e.tool==='transaction' && e.output && ['commit','undo'].includes(e.action))) {
-      const saved=await api('load');
-      if (blocked()) return;
-      if (saved.revision!==current.revision) {
-        showModel(saved,'live',true);
-        log('Agent saved '+saved.board,'good');
-        controls();
-      }
-    }
-    liveOffset=feed.next;
-  } catch { /* Retry on next poll. */ }
-  finally {polling=false;}
-},500);
 async function openBoard(file, path, options={}) {
   const exported = preview?.published && exportedTo,
     drop = pendingCount() && !preview?.published;
@@ -1136,6 +1117,7 @@ async function openBoard(file, path, options={}) {
   close3d();
   $('chooser').close();
   await task('Reading project…', async () => {
+    while (polling) await new Promise((done) => setTimeout(done, 50)); // Let a running agent update finish.
     clearTimeout(saveTimer);
     // Leaving after an export with no later edits: the work is in the export.
     if (drop || exported) await api('draft_discard');
@@ -1143,7 +1125,8 @@ async function openBoard(file, path, options={}) {
     try { next = await api('open', { file, path,...options }); }
     catch(e){ $('openError').textContent=e.message; $('chooser').showModal(); return; }
     if(next.empty){ $('chooser').showModal(); return; }
-    liveOffset=0;
+    endFollowView();
+    feedAt=0;
     $('projectActions').hidden=false;
     $('newProject').hidden=true;
     $('openError').textContent='';
@@ -1176,9 +1159,10 @@ function showModel(next, file, keep = false) {
   layers();
   $('components').click();
   invalidate();
-  $('file').textContent = plainPath(model.path);
-  $('file').title = model.path;
-  document.title = 'CircuitForge  ·  ' + plainPath(model.path);
+  const project = model.board.replace(/\.kicad_pcb$/, '');
+  $('file').textContent = project;
+  $('file').title = plainPath(model.path);
+  document.title = 'CircuitForge  ·  ' + project;
   $('size').textContent =
     [...(model.edge_bbox_size_nm || [])].map((n) => mm(n / 1e6)).join(' × ') +
     ' mm   ·   ' +
@@ -1206,12 +1190,17 @@ function showModel(next, file, keep = false) {
     if (wasSch) setView(true);
   } else if (file === 'blank' || model.open_sheet) setView(true);
 }
-// Follow agent: poll the MCP activity feed of the open project and show each
-// staged draft (read-only) and committed export as it happens. Display only:
-// the agent's checked transactions remain the only way changes are saved.
+// Agent activity: poll the MCP feed of the open project. While an agent works,
+// a badge says so and its drafts and commits show read-only as they happen.
+// Editing returns when it stops. The agent's checked transactions remain the
+// only way its changes are saved.
 let following = false,
   feedAt = 0,
-  followTimer = 0;
+  polling = false,
+  lastEvent = null;
+// How long an agent counts as working after a finished call, and during one.
+const AGENT_IDLE = 20000,
+  AGENT_CALL = 180000;
 const leaf = (p, n = 1) => String(p || '').split(/[\\/]/).slice(-n).join('/');
 const libName = (l) => String(l || '').split(':').pop();
 function describe(e) {
@@ -1260,69 +1249,7 @@ function describe(e) {
 function followState(text) {
   $('followState').textContent = text;
 }
-// Follow info panel: which feed is watched, how fresh it is, where the agent
-// is, and a newer agent feed of another known project. Display only.
-let feedInfo = null,
-  feedInfoTimer = 0,
-  feedInfoAt = 0;
 const plainPath = (p) => String(p || '').replace(/^\\\\\?\\([A-Za-z]:)/, '$1');
-function ago(t, now) {
-  const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 60) return s + ' s ago';
-  if (s < 3600) return Math.round(s / 60) + ' min ago';
-  if (s < 172800) return Math.round(s / 3600) + ' h ago';
-  return Math.round(s / 86400) + ' days ago';
-}
-function renderFeedInfo() {
-  const box = $('followInfo');
-  box.hidden = !following || !feedInfo;
-  if (box.hidden) return;
-  const { open, others } = feedInfo,
-    now = Date.now() + (feedInfo.skew || 0);
-  const watch = !open.exists
-    ? 'feed file does not exist yet (no MCP calls for this project)'
-    : open.last_t
-      ? 'last event ' + ago(open.last_t, now)
-      : 'no events yet';
-  $('feedWatch').textContent = 'Watching ' + plainPath(open.path) + '  ·  ' + watch;
-  const here = open.this_project && open.agent_board;
-  $('feedBoard').textContent = here
-    ? 'Agent board: ' + plainPath(open.agent_board)
-    : 'Agent board: no agent activity for this project yet';
-  // Point elsewhere when this project has no agent events but another known feed is newer.
-  const other = others.find((o) => !here || o.last_t > (open.last_t || 0));
-  $('feedOther').hidden = !other;
-  if (other) {
-    $('feedOtherText').textContent =
-      'An agent is working on another project: ' + plainPath(other.agent_board) +
-      '  ·  feed ' + plainPath(other.path) + '  ·  last event ' + ago(other.last_t, now);
-    $('feedOpen').dataset.board = plainPath(other.agent_board);
-  }
-}
-async function refreshFeedInfo(force = false) {
-  if (!following || (!force && Date.now() - feedInfoAt < 3000)) return;
-  feedInfoAt = Date.now();
-  try {
-    const s = await api('agent_status');
-    s.skew = s.now - Date.now();
-    feedInfo = s;
-  } catch (err) {
-    log('Follow: ' + err.message, 'bad');
-  }
-  renderFeedInfo();
-}
-function noteFeedEvents(events) {
-  // Keep the age and agent board current between status refreshes.
-  if (!feedInfo || !events.length) return;
-  const open = feedInfo.open;
-  open.exists = true;
-  for (const e of events) {
-    if (e.t) open.last_t = Math.max(open.last_t || 0, e.t);
-    if (!e.error && (e.board || e.output)) {
-      open.agent_board = e.tool === 'transaction' && e.output ? e.output : e.board;
-    }
-  }
-}
 async function followShow(next, label, view) {
   if (!following) return;
   close3d();
@@ -1344,12 +1271,11 @@ async function followTo(folder, label) {
   await followShow(await api('agent_open', { path: folder }), label + ' · ' + leaf(folder));
   followAt = folder;
 }
-async function followEvent(e, quiet = false) {
+async function followEvent(e) {
   if (e.tool === 'progress') {
     followState(e.operation === 'layout' ? 'Placing components...' : 'Preparing draft...');
     return;
   }
-  if (e.tool !== 'checking' && !quiet) log(...describe(e));
   if (e.error) {
     followState('Call failed');
     return;
@@ -1393,112 +1319,95 @@ async function followEvent(e, quiet = false) {
   }
   await followTo(agentAt(e), label);
 }
-async function followTick() {
-  followTimer = 0;
-  if (!following) return;
-  if (!busy && !drag) {
+const running = (e) => !e.error && ['progress', 'checking'].includes(e.tool);
+const fresh = (e) => Date.now() - e.t < (running(e) ? AGENT_CALL : AGENT_IDLE);
+const saves = (e) => !e.error && e.tool === 'transaction' && e.output && ['commit', 'undo'].includes(e.action);
+// Unsaved work, open proposals and the 3D view are never replaced by agent activity.
+const held = () => !following && !!(recovering || viewerSession || line || preview?.transaction || pendingCount());
+function agentBadge(on) {
+  $('followBadge').hidden = !on;
+  if (on && held())
+    followState(pendingCount() || preview?.transaction ? 'Save or discard your edits to see its changes' : '');
+}
+async function agentTick() {
+  if (!model || busy || drag) return;
+  const feed = await api('agent_feed', { after: feedAt });
+  if (busy || drag) return;
+  const events = feed.events;
+  if (events.length) lastEvent = events.at(-1);
+  const working = !!lastEvent && fresh(lastEvent);
+  agentBadge(working);
+  // Leave the events unread; they are shown once the user's own work is done.
+  if (held()) return;
+  feedAt = feed.next;
+  if (!working) {
+    if (events.some(saves)) await showSaved();
+    if (following) await stopFollow();
+    return;
+  }
+  const dropped = new Set(events.filter((e) => e.action === 'abort').map((e) => e.tx));
+  for (const [i, e] of events.entries()) {
+    if (!fresh(e)) {
+      if (saves(e)) await showSaved();
+      continue;
+    }
+    // A call that already ended or a draft already dropped has nothing left to show.
+    if ((running(e) && i < events.length - 1) || (e.tool === 'draft' && dropped.has(e.tx))) continue;
+    if (!running(e)) log(...describe(e));
+    // Reading the design does not interrupt the user.
+    if (!following && ['inspect', 'open', 'validate', 'manufacture'].includes(e.tool)) continue;
+    if (held() || busy || drag) continue;
+    if (!following) startFollow();
     try {
-      const f = await api('agent_feed', { after: feedAt });
-      if (f.reset) log('Agent feed restarted');
-      feedAt = f.next;
-      noteFeedEvents(f.events);
-      for (const e of f.events) {
-        if (!following) break;
-        try {
-          await followEvent(e);
-        } catch (err) {
-          log('Follow: ' + err.message, 'bad');
-        }
-      }
+      await followEvent(e);
     } catch (err) {
-      log('Follow: ' + err.message, 'bad');
+      log('Agent view: ' + err.message, 'bad');
     }
   }
-  if (following && !busy) refreshFeedInfo();
-  if (following) followTimer = setTimeout(followTick, 150);
 }
-async function startFollow() {
-  if (!model) return say('Open the project the agent is using first.');
-  const drop = pendingCount();
-  if (drop && !confirm('Discard pending edits and follow the agent?')) return;
-  await task('Connecting to agent activity…', async () => {
-    clearTimeout(saveTimer);
-    if (drop) await api('draft_discard');
-    showModel(await api('load'), 'path', true);
-    followAt = folderOf(model.path);
-    // Catch up: read the whole feed, show the latest state, log the last few calls.
-    const all = [];
-    for (feedAt = 0; ; ) {
-      const f = await api('agent_feed', { after: feedAt });
-      if (!f.events.length || f.next === feedAt) break;
-      feedAt = f.next;
-      all.push(...f.events);
-    }
-    following = true;
-    chosen = null;
-    inspect();
-    paint();
-    document.body.classList.add('following');
-    $('followBadge').hidden = false;
-    $('follow').classList.add('on');
-    followState(all.length ? 'Up to date' : 'Waiting for MCP activity');
-    // Show where the agent is now (it may have restarted on another version), then
-    // any draft it staged there since. Older chains are history only.
-    const ok = all.filter((e) => !e.error);
-    const last = ok.at(-1);
-    if (last) {
-      const at = agentAt(last);
-      const since = ok.findLastIndex((e) => agentAt(e) !== at || (e.tool === 'transaction' && e.output));
-      const recent = ok.slice(since + 1);
-      const draft = recent.findLast((e) => (e.tool === 'draft' && e.tx) || e.tool === 'layout' || e.tool === 'checking');
-      const aborted = draft?.tx && recent.some((e) => e.action === 'abort' && e.tx === draft.tx);
-      try {
-        await followTo(at, 'Agent project');
-        if (draft && !aborted) await followEvent(draft, true);
-        if (last.tool === 'progress') await followEvent(last, true);
-      } catch (err) {
-        log('Follow: ' + err.message, 'bad');
-      }
-    }
-    for (const e of all.filter(e => !['progress', 'checking'].includes(e.tool)).slice(-6)) log(...describe(e));
-    log('Following agent activity for ' + model.board + '  ·  view only', 'good');
-    await refreshFeedInfo(true);
-    if (feedInfo) {
-      log($('feedWatch').textContent);
-      if (!$('feedOther').hidden) log($('feedOtherText').textContent, 'bad');
-    }
-    clearInterval(feedInfoTimer);
-    feedInfoTimer = setInterval(renderFeedInfo, 1000);
-  });
-  if (following) followTimer = setTimeout(followTick, 150);
+async function showSaved() {
+  const from = model, saved = await api('load');
+  if (busy || drag || held() || model !== from || saved.revision === from.revision) return;
+  showModel(saved, 'live', true);
+  log('Agent saved ' + saved.board, 'good');
+  controls();
+}
+function startFollow() {
+  clearTimeout(saveTimer);
+  cancelTool();
+  following = true;
+  followAt = folderOf(model.path);
+  chosen = null;
+  picked = new Set();
+  document.body.classList.add('following');
+  followState('');
+  renderList();
+  inspect();
+  paint();
 }
 function endFollowView() {
   following = false;
-  clearTimeout(followTimer);
-  clearInterval(feedInfoTimer);
-  feedInfo = null;
-  renderFeedInfo();
+  lastEvent = null;
   document.body.classList.remove('following');
   $('followBadge').hidden = true;
-  $('follow').classList.remove('on');
 }
 async function stopFollow() {
+  // A draft the agent never committed gives way to the saved project.
+  const saved = ['draft', 'preview'].includes(model.follow) ? await api('load') : null;
   endFollowView();
-  await task('Returning to the saved project…', async () => {
-    showModel(await api('load'), 'path', true);
-    log('Stopped following. Showing ' + model.board + '.');
-  });
-  offerRecovery();
+  if (saved) showModel(saved, 'path', true);
+  else preview = null;
+  inspect();
+  log('Agent stopped. You can edit again.');
 }
-$('follow').onclick = () => (following ? stopFollow() : startFollow());
-// Open the board the other agent's latest event names, then keep following there.
-$('feedOpen').onclick = async () => {
-  const board = $('feedOpen').dataset.board;
-  if (!board || busy) return;
-  endFollowView();
-  await openBoard('path', board);
-  if (model && folderOf(plainPath(model.path)) === folderOf(board)) await startFollow();
-};
+(async function agentLoop() {
+  polling = true;
+  try {
+    await agentTick();
+  } catch { /* Retry on the next poll. */ }
+  finally { polling = false; }
+  setTimeout(agentLoop, following ? 150 : 500);
+})();
 $('open').onclick = () => $('chooser').showModal();
 $('cancel').onclick = () => $('chooser').close();
 $('pick').onclick=()=>openBoard('pick');
@@ -1547,42 +1456,6 @@ $('syncBoard').onclick = () => task('Checking linked footprints and copper...', 
     (v.allowed ? 'Ready for review and saving.' : 'Save blocked. See Design checks.');
   $('pcbChanges').showModal();
 });
-function pairLayerChoices() {
-  const count = Number($('stackCount').value) || (generated || model).layers.filter(l=>l.endsWith('.Cu')).length;
-  const list = $('pairLayer'), previous = list.value;
-  list.replaceChildren(new Option('B.Cu'));
-  for(let i=1;i<=count-2;i++) list.add(new Option('In'+i+'.Cu'));
-  if([...list.options].some(opt=>opt.value===previous)) list.value=previous;
-}
-$('stackCount').onchange = pairLayerChoices;
-for (const kind of ['pair','length']) $(kind+'On').onchange = () => {
-  const group = $(kind+'Fields');
-  group.hidden = group.disabled = !$(kind+'On').checked;
-};
-$('planeMode').onchange = () => {
-  const group = $('planeFields');
-  group.hidden = group.disabled = $('planeMode').value !== 'list';
-};
-$('routeCancel').onclick = () => $('routeSetup').close();
-function classSummary() {
-  const ns = model?.rules?.net_settings || {};
-  const classes = ns.classes || [];
-  const base = classes.find(c => c.name === 'Default') || classes[0] || {};
-  const v = (c, k) => c[k] ?? base[k];
-  const patterns = ns.netclass_patterns || [];
-  if (classes.length < 2) return 'Net class: ' + (base.name || 'Default') + (base.track_width ? ', ' + base.track_width + ' mm tracks, ' + base.clearance + ' mm clearance' : '') + '.';
-  return 'Net classes: ' + classes.map(c => c.name + ' ' + v(c,'track_width') + '/' + v(c,'clearance') + ' mm, via ' + v(c,'via_diameter') + ' (' +
-    patterns.filter(p => p.netclass === c.name).length + ' patterns)').join(' · ') + '. Each class routes at its own width, clearance and via size.';
-}
-$('autoroute').onclick = () => {
-  pairLayerChoices();
-  $('classSummary').textContent = classSummary();
-  $('routeSetup').showModal();
-};
-// Route, check and open the proposal. Used by the autoroute form and by shove.
-function runAutoroute(autoroute, message) {
-  stageBoard({autoroute}, message);
-}
 $('fabRules').onclick = () => {
   $('profileName').value = model.rules?.fab_profile || (model.layers.filter(l => l.endsWith('.Cu')).length === 4 ? 'generic_4layer' : 'generic_2layer');
   $('fabSetup').showModal();
@@ -1611,38 +1484,19 @@ function stageBoard(options, message) {
 function shoveLine(path) {
   if (routes.length || pendingCount()) return say('Check or remove pending edits before shoving.');
   const route = routeData(path);
-  runAutoroute({shove: {route}, passes: 8}, 'Shoving copper and running KiCad checks...');
+  stageBoard({autoroute: {shove: {route}, passes: 8}}, 'Shoving copper and running KiCad checks...');
 }
-$('routeForm').onsubmit = (e) => {
-  e.preventDefault();
-  const field = id => $(id).value.trim(), dimension = id => nm(Number(field(id)));
-  const constraints = {pairs:[], lengths:[]};
-  if ($('pairOn').checked) constraints.pairs.push({
-    positive:[field('posFrom'),field('posTo')],negative:[field('negFrom'),field('negTo')],
-    gap_nm:dimension('pairGap'),max_skew_nm:dimension('maxSkew'),layer:field('pairLayer'),
-    target_nm:field('pairTarget') ? dimension('pairTarget') : undefined
-  });
-  if ($('lengthOn').checked) constraints.lengths.push({net:field('lengthNet'),target_nm:dimension('lengthTarget'),tolerance_nm:dimension('lengthTolerance')});
-  if ($('planeMode').value === 'auto') constraints.auto_planes = true;
-  if ($('planeMode').value === 'list') constraints.planes = field('planeList').split(',').map(item => {
-    const at = item.lastIndexOf(':');
-    return {net: item.slice(0, at).trim(), layer: item.slice(at + 1).trim()};
-  });
-  const autoroute = {constraints, passes:Number(field('passCount')), copper_layers:Number(field('stackCount'))||undefined};
-  $('routeSetup').close();
-  runAutoroute(autoroute, 'Routing PCB and running KiCad checks...');
-};
-$('check').onclick = () =>
-  task('Running KiCad design checks…', async () => {
-    preview = null;
-    $('result').className = '';
-    const count = pendingCount();
-    preview = count
-      ? await api('draft', { draft: makeDraft() })
-      : await api('check', { revision: model.revision });
-    report({ length: count });
-    if (preview.validation.route_feedback?.warnings.length) log('Review sharp bends or off-angle segments in Design checks.');
-  });
+// Check the draft, or the saved board when nothing is pending.
+async function checkDesign() {
+  preview = null;
+  $('result').className = '';
+  const count = pendingCount();
+  preview = count
+    ? await api('draft', { draft: makeDraft() })
+    : await api('check', { revision: model.revision });
+  report({ length: count });
+  if (preview.validation.route_feedback?.warnings.length) log('Review sharp bends or off-angle segments in Design checks.');
+}
 function report(moves) {
   const v = preview.validation;
   const message = v.zones?.reason || (!moves.length
@@ -1692,7 +1546,12 @@ async function saveFab() {
 }
 $('fabSave').onclick = () => saveFab().catch(fail);
 $('save').onclick = () =>
-  task('Verifying and saving project…', async () => {
+  task('Checking and saving project…', async () => {
+    // Reuse a result that already passed for exactly this draft.
+    if (!preview?.transaction || !preview.validation.allowed) {
+      await checkDesign();
+      if (!preview.validation.allowed) return;
+    }
     const out = await api('transaction', {
       transaction: preview.transaction,
       digest: preview.digest,
@@ -1820,58 +1679,6 @@ $('mcpCopy').onclick = async () => {
 };
 $('mcpClose').onclick = () => $('mcpDlg').close();
 
-$('review').onclick = () => {
-  $('tx').value = '';
-  $('agent').showModal();
-};
-$('dismiss').onclick = () => $('agent').close();
-$('lookup').onsubmit = (e) => {
-  e.preventDefault();
-  $('agent').close();
-  task('Checking agent preview…', async () => {
-    const transaction = $('tx').value.trim();
-    const data = await api('validate', { transaction }),
-      t = data.preview;
-    if (data.export_exists || t.revision !== model.revision)
-      throw Error('Reopen the saved board and request a fresh agent preview.');
-    if (t.sheets?.length) throw Error('Use Follow agent to inspect schematic proposals.');
-    if (t.layout || t.sync_pcb || t.routes?.length || Object.keys(t.copper || {}).length) {
-      const candidate = await api('agent_candidate', { tx: transaction });
-      if (candidate.revision !== t.digest) throw Error('Candidate changed since validation.');
-      cancelTool();
-      past = [];
-      future = [];
-      useLayout(candidate);
-      preview = { transaction, digest: t.digest, validation: t.validation, agent: true, copper: true };
-      report([t]);
-      log('Reviewing copper proposal ' + transaction.slice(0, 12));
-      inspect();
-      return;
-    }
-    if (!t.moves?.length) throw Error('No PCB changes to review.');
-    setView(false);
-    const from = snapshot();
-    for (const m of t.moves) {
-      const p = parts.find((f) => m.id === f.id);
-      if (!active(p)) throw Error('Unsupported agent move.');
-      p.x = m.x_nm / 1e6;
-      p.y = m.y_nm / 1e6;
-      p.turns = m.turns || 0;
-      pose(p);
-    }
-    past = [{ from, to: snapshot(), label: 'Agent proposal' }];
-    future = [];
-    preview = { transaction, digest: t.digest, validation: t.validation, agent: true };
-    select(
-      parts.find((p) => p.id === t.moves[0].id),
-      true,
-    );
-    report(t.moves);
-    switchTab('changes');
-    log('Loaded agent proposal ' + transaction.slice(0, 12));
-    $('result').textContent = 'Agent proposal ' + transaction.slice(0, 12) + ' · ' + $('result').textContent;
-  });
-};
 $('reject').onclick = () =>
   task('Rejecting proposal…', async () => {
     await api('transaction', { transaction: preview.transaction, action: 'abort' });

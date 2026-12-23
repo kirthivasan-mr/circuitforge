@@ -1022,7 +1022,7 @@ main.viewing .workbar > :not(.segment) { display: none; }
 #manufacture { color: var(--accent-text); width: 100%; margin-bottom: 8px; }
 #fabPath { user-select: text; font-family: var(--mono); }
 
-/* Follow agent: view-only live mirror of MCP activity */
+/* Agent working: view-only live mirror of MCP activity */
 #followBadge {
   position: absolute;
   top: 12px;
@@ -1057,63 +1057,14 @@ main.viewing .workbar > :not(.segment) { display: none; }
     opacity: 0.25;
   }
 }
-#followInfo {
-  position: absolute;
-  top: 52px;
-  left: 12px;
-  z-index: 2;
-  max-width: min(720px, calc(100% - 24px));
-  display: grid;
-  gap: 4px;
-  padding: 8px 12px;
-  border-radius: var(--radius);
-  background: #1f1f1fe6;
-  border: 1px solid var(--line, #444);
-  color: var(--muted);
-  font-size: 12px;
-  user-select: text;
-  overflow-wrap: anywhere;
-}
-#followInfo #feedWatch,
-#followInfo #feedBoard {
-  font-family: var(--mono);
-}
-#followInfo .note {
-  font-style: normal;
-}
-#followInfo #feedOther:not([hidden]) {
-  display: grid;
-  gap: 6px;
-  margin-top: 4px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line, #444);
-  color: var(--accent-text);
-}
-#followInfo #feedOther button {
-  justify-self: start;
-}
-#follow.on {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
 body.following canvas {
   cursor: grab;
 }
 
-#routeForm {display:block;}
-#routeSetup {width:min(500px, 94vw); max-height: 90vh; overflow-y: auto;}
-.ruleFields:not([hidden]) {display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; padding: 0; margin: 0; border: 0;}
-.ruleFields label {color: var(--muted); font-size: 13px;}
-.ruleFields input, .ruleFields select {display: block; width: 100%; height: 32px; margin-top: 4px; padding: 4px 8px; color:var(--text);}
-.ruleToggle {display:flex; align-items:center; gap:8px; margin:14px 0; font-weight:600;}
-.ruleToggle input {flex:none; width:16px; height:16px; accent-color:var(--accent);}
-.ruleActions {display:flex; justify-content:flex-end; gap:10px;}
 
 
 .shoveToggle {display:inline-flex; align-items:center; gap:4px; margin-left:8px; font-size:13px; white-space:nowrap;}
 .shoveToggle input {width:14px; height:14px; accent-color:var(--accent);}
-.classSummary {font-size:13px; color:var(--muted, #667); margin-top:-4px;}
-.ruleToggle select {margin-left:auto; max-width:60%;}
 
 /* Window controls: the workspace runs as a frameless app window */
 #winctl {
@@ -1306,4 +1257,4 @@ body.native:not(.maximized) {
 #newProject:not([hidden]) { display:grid; gap:10px; margin:14px 0; }
 #newProject input { width:100%; display:block; margin-top:5px; }
 #openError { color:#ef806c; }
-#file { min-width:64px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:rtl; text-align:left; }
+#file { min-width:64px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

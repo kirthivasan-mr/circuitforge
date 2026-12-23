@@ -58,7 +58,7 @@ try:
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(server.stdout.readline().strip())
-        expect(page.locator("#check")).to_be_enabled(timeout=60000)
+        expect(page.locator("#open")).to_be_enabled(timeout=60000)
         # The dot shows without opening the dialog, and names who is out of date.
         expect(page.locator("#mcp.attention")).to_be_visible()
         assert "Antigravity, Claude Code in Work use" in page.get_attribute("#mcp", "title")

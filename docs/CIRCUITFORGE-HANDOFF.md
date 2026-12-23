@@ -14,6 +14,14 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## Simpler header | 23 December 2026
+
+- The header shows the project name; the full path is its tooltip. Follow agent, Agent review, Autoroute and Run checks are gone, with their dialogs. `cf_draft.autoroute` and `stageBoard` (shove, fabrication profile) remain.
+- Following is automatic: `agentTick` in `ui/app.js` polls the feed and uses event times to decide whether an agent is working (`AGENT_IDLE`, `AGENT_CALL`). `held()` protects unsaved edits, proposals and the 3D view. Events stay unread until those are done.
+- Save project runs `checkDesign` when no passing result exists for the draft. The Design checks tab runs it on demand.
+- The feed panel, `agent_status` and the recent-projects list were removed.
+- Packaged as 0.4.2: root exe, both ZIPs and `CircuitForge-Setup-0.4.2.exe`. Run the editor tests on an extracted copy of the ZIP under `.lab`, not on the root exe: the app refuses projects inside its own folder.
+
 ## Connect agents | 23 December 2026
 
 - `src/agents.rs` finds agents (Antigravity, Claude Desktop including the Store version's private folder, Claude Code, Codex, Cursor, Copilot, Gemini CLI, Kiro) and writes their entry. JSON is spliced in place and compared with the expected value before saving, so key order, spacing and numbers elsewhere stay. Codex TOML is edited by line and unusual layouts are refused. Settings paths come from each agent's documentation. Windsurf is left out because its path could not be confirmed.

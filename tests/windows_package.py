@@ -28,7 +28,7 @@ try:
         page.goto(server.stdout.readline().strip())
 
         def wait():
-            expect(page.locator("#check")).to_be_enabled(timeout=140000)
+            expect(page.locator("#open")).to_be_enabled(timeout=140000)
 
         # Without a project the app asks for one.
         expect(page.locator("#chooser")).to_be_visible(timeout=20000)
@@ -36,7 +36,7 @@ try:
         page.click("#loadpath button")
         wait()
         assert page.evaluate("sch && parts.length===3 && scene.tracks.length===12 && sheet.symbols.length===3")
-        page.click("#check")
+        page.click("#issues")
         wait()
         # This early sample has no courtyards, which later versions report.
         v = page.evaluate("preview.validation")

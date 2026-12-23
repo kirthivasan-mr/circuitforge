@@ -76,8 +76,8 @@ try:
         page.locator("#detail label select").first.select_option(index=1)
         place(165.1, 76.2)
         assert page.evaluate("Object.keys(symbol.alternates).length===1")
-        page.click("#check")
-        expect(page.locator("#check")).to_be_enabled(timeout=180000)
+        page.click("#issues")
+        expect(page.locator("#open")).to_be_enabled(timeout=180000)
         assert page.evaluate("preview?.validation.erc.allowed===false"), (
             page.inner_text("#result")
         )
