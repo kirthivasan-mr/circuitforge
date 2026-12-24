@@ -12,7 +12,7 @@ struct Pin<'a> {
     kind: &'a str,
     function: &'a str,
 }
-fn ground(net: &str) -> bool {
+pub(super) fn ground(net: &str) -> bool {
     let name = net
         .rsplit('/')
         .next()
@@ -20,7 +20,7 @@ fn ground(net: &str) -> bool {
         .to_ascii_uppercase();
     name.contains("GND") || matches!(name.as_str(), "VSS" | "VSSA" | "VSSD" | "0V")
 }
-fn supply(net: &str) -> bool {
+pub(super) fn supply(net: &str) -> bool {
     let name = net
         .rsplit('/')
         .next()

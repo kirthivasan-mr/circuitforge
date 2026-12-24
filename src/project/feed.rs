@@ -168,6 +168,10 @@ pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
         "inspect" => {
             e["query"] = json!(args["query"].as_str().unwrap_or("summary"));
             e["filter"] = args["filter"].clone();
+            if data["status"].is_string() {
+                e["status"] = data["status"].clone();
+                e["todo"] = data["todo_total"].clone();
+            }
         }
         "draft" => {
             let mut parts = vec![];

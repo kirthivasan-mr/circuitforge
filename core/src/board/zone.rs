@@ -284,7 +284,7 @@ fn crosses(a: [f64; 2], b: [f64; 2], poly: &[[f64; 2]]) -> bool {
 }
 // Thermal spokes stop at the plated annulus, leaving the hole centre empty.
 // Test edges against the pad's inscribed disk, independent of its rotation.
-fn touches_disk(center: [f64; 2], radius: f64, pts: &[[f64; 2]]) -> bool {
+pub(super) fn touches_disk(center: [f64; 2], radius: f64, pts: &[[f64; 2]]) -> bool {
     radius > 0.
         && pts.iter().zip(pts.iter().cycle().skip(1)).any(|(a, b)| {
             let (dx, dy) = (b[0] - a[0], b[1] - a[1]);

@@ -1207,6 +1207,8 @@ function describe(e) {
   if (e.error) return ['Agent ' + e.tool + ' failed: ' + e.error, 'bad'];
   switch (e.tool) {
     case 'inspect':
+      if (e.query === 'image') return ['Agent looked at ' + (e.filter || 'the board')];
+      if (e.status) return ['Agent reviewed the board: ' + (e.todo ? e.todo + ' to fix' : 'nothing to fix'), e.todo ? '' : 'good'];
       return ['Agent read ' + e.query + (e.filter ? ' (' + e.filter + ')' : '')];
     case 'draft': {
       const parts = e.parts || [],

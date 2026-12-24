@@ -9,6 +9,7 @@ mod live;
 mod manufacturing;
 mod model3d;
 mod quality;
+mod review;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -812,6 +813,7 @@ impl Project {
             &model,
             zones,
         )?;
+        quality::review_loads(&text, &mut validation, &self.loads())?;
         ensure!(
             tree(&self.root, None)? == revision,
             "project changed during review"
@@ -1134,6 +1136,10 @@ impl Project {
             &model,
             refilled,
         )?;
+        let loads = self.loads();
+        if !loads.is_empty() {
+            quality::review_loads(&checked_text, &mut check, &loads)?;
+        }
         if !edges.is_empty() {
             check["edges"] = json!(edges);
         }

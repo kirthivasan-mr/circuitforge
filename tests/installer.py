@@ -5,6 +5,9 @@ from pathlib import Path
 
 root = Path(tempfile.mkdtemp(dir=".lab")).resolve()
 print(root, flush=True)
+# Executable to package: the root one, or another build passed as an argument.
+packaged = Path(next((a for a in sys.argv[1:] if a[0] != "-"), "CircuitForge.exe")).resolve()
+source = f"/DExeSource={packaged}"
 compiler = next(
     p
     for p in [
@@ -24,12 +27,12 @@ if not Path("target/installer-samples").is_dir():
     from package_samples import stage
     stage()
 if "--no-build" not in sys.argv:
-    subprocess.run([compiler, "/Q", "installer/CircuitForge.iss"], check=True)
-setup = Path("CircuitForge-Setup-0.4.2.exe")
+    subprocess.run([compiler, "/Q", source, "installer/CircuitForge.iss"], check=True)
+setup = Path("CircuitForge-Setup-0.4.3.exe")
 assert setup.is_file()
 # Test-only setup disables uninstall registration and user WebView cleanup.
 subprocess.run(
-    [compiler, "/Q", "/DSmokeTest", f"/O{root}", "installer/CircuitForge.iss"],
+    [compiler, "/Q", "/DSmokeTest", source, f"/O{root}", "installer/CircuitForge.iss"],
     check=True,
 )
 app = root / "Application Folder"
@@ -77,7 +80,7 @@ for index, tasks in enumerate(
         timeout=180,
         env=env,
     )
-    assert exe.read_bytes() == Path("CircuitForge.exe").read_bytes()
+    assert exe.read_bytes() == packaged.read_bytes()
     log = (root / f"install{index}.log").read_text(encoding="utf-8-sig")
     offered = re.findall(r"Agent found: (\w+)", log)
     assert offered == (["claude", "codex"] if index else ["claude"]), offered

@@ -210,7 +210,14 @@ try:
             for f in tool("inspect", query="board")["footprints"]
             for p in f["pads"]
         } == {net, track["net"]}
+        # The review keeps the loads beside the project without changing it.
+        checked = tool("inspect", query="review", currents_a={net: 0.1})
+        assert checked["revision"] == placed["digest"], checked
+        assert checked["loads"]["nets"][0]["net"] == net
+        assert list((first / ".circuitforge").glob("review-*.json"))
+        assert tool("inspect", query="summary")["revision"] == placed["digest"]
         fab = tool("manufacture", revision=placed["digest"])
+        assert "final_review" not in fab
         assert "output" in fab, fab
         page.click("#mcp")
         assert json.loads(page.input_value("#mcpJson"))["mcpServers"]["circuitforge"][

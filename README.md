@@ -11,6 +11,7 @@ Rust engine · native Windows app · KiCad 10 files · works with Claude, Codex,
 - **Edit schematics and boards.** Place, move and rotate parts on both sides. Tracks follow the parts. Draw tracks and vias, and edit saved ones.
 - **Work with AI agents.** Agents read the open project, propose changes and see why a change was refused. You can watch them work live.
 - **Route automatically.** A built-in Rust router with net classes, two or four layers and copper pours.
+- **Review after routing.** Agents look at the board, zoom in, estimate track current and heat, fix weak spots and check again, up to three times.
 - **Check before saving.** KiCad's DRC and ERC run on a copy first. New errors block the save. Nothing is overwritten by an unchecked change.
 - **View in 3D** and export a manufacturing ZIP with Gerbers, drill files and BOM.
 
@@ -20,7 +21,7 @@ CircuitForge is in active development. Passing the checks does not prove that a 
 
 You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or 10.0.9](https://www.kicad.org/download/) with its standard libraries.
 
-1. Download `CircuitForge-Setup-0.4.2.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
+1. Download `CircuitForge-Setup-0.4.3.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
 2. Restart those agents.
 3. Open CircuitForge and choose **New Project** or **Open Existing Project**.
 
@@ -37,6 +38,8 @@ Then ask your agent something like *"Build a USB-C powered LED circuit in Circui
 
 ## What is new
 
+**0.4.3**: agents review the finished board with zoomable pictures and current and heat estimates.
+
 **0.4.2**: a simpler header with just the project name. Agent work shows by itself, and **Save project** runs the KiCad checks.
 
 **0.4.1**: one **Connect agents** button for all coding agents, also in setup.
@@ -47,6 +50,7 @@ Then ask your agent something like *"Build a USB-C powered LED circuit in Circui
 
 - Parts cannot be flipped to the other side of the board. Parts with their own zones, text boxes, groups or dimensions can move but not rotate.
 - Tracks follow parts that you move, but not yet parts that an agent moves.
+- Current and heat checks are estimates from the loads you or the agent state, not a thermal simulation.
 - Nested and repeated schematic sheets have limited editing.
 - The desktop window is Windows only. The command line and MCP server have also run on Linux.
 

@@ -1,4 +1,4 @@
-# CircuitForge 0.4.2
+# CircuitForge 0.4.3
 
 See the [README](../README.md) for installation and connecting agents. Sections with a date describe the feature as it was added.
 
@@ -7,6 +7,12 @@ See the [README](../README.md) for installation and connecting agents. Sections 
 1. Call `cf_open` without arguments or `cf_inspect {"query":"summary"}`. The server reads the atomic selection file at `%LOCALAPPDATA%\CircuitForge\active-project.json` at startup and before each call. The most recently opened project wins. A session lock prevents binding to a dead workspace. Without a live selection tools return “Open or create a project in CircuitForge first”. Check `project_path` and request a fresh revision on `project_changed`.
 2. Stage edits with `cf_draft`, review validation, and commit with `cf_transaction` using the transaction ID and digest. Save and undo operate in place. Each changed file is replaced atomically, with rollback on ordinary write failures. If a multi-file write is interrupted, repeat the same commit or undo to finish it. It refuses if one of those files was edited meanwhile. The transaction's base snapshot stays available. Keep `.circuitforge` with the project. It holds checkpoints, tickets, receipts, and `agent-feed.jsonl` outside the revision digest. The window loads committed changes automatically when idle. Finish local edits or exit previews first. While an agent works, its drafts show read-only by themselves.
 3. The explicit `CircuitForge.exe board.kicad_pcb mcp` command and board-specific CLI retain the legacy export workflow. Only forward exports can be opened by path. Live mode returns to the GUI selection on the next call.
+
+## Final board review
+
+After an agent has routed and committed a board, it runs a review with `cf_inspect`. It gets pictures of the board, can zoom in on any part, net or area, and states the current of power nets and the heat of parts. CircuitForge then lists thin tracks, missing vias and parts with too little cooling copper. The agent fixes them through checked drafts and reviews again, up to three times.
+
+The stated loads stay with the project, so **Design checks** lists the same findings. Click one to center it. The numbers are estimates, not a thermal simulation. Details are in [PHASE2.md](PHASE2.md).
 
 ## Board sizing and quality
 

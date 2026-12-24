@@ -202,6 +202,20 @@ pub(super) fn bom_warnings(csv: &str) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+/// Add current and heat findings to the advisories, and what they are based on.
+pub(super) fn review_loads(text: &str, validation: &mut Value, loads: &board::Loads) -> Result<()> {
+    let mut report = board::load_review(text, loads)?;
+    if let (Some(all), Some(new)) = (
+        validation["advisories"].as_array_mut(),
+        report["findings"].as_array_mut(),
+    ) {
+        all.append(new);
+    }
+    report.as_object_mut().unwrap().remove("findings");
+    validation["loads"] = report;
+    Ok(())
+}
+
 /// `before` is the original board's report when checking an edit. Silkscreen and
 /// edge findings it already had stay visible as warnings, so an existing board can
 /// be fixed step by step. Without it (saved board, manufacturing) all of them block.

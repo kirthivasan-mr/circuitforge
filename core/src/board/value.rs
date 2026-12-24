@@ -44,7 +44,7 @@ fn prefixes(unit: &str) -> impl DoubleEndedIterator<Item = (&'static str, f64)> 
         _ => true,
     })
 }
-fn parse(raw: &str, unit: &str) -> Option<f64> {
+pub(super) fn parse(raw: &str, unit: &str) -> Option<f64> {
     let s = raw
         .trim()
         .replace(['µ', 'μ'], "u")

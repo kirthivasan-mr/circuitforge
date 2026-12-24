@@ -126,6 +126,7 @@ impl Project {
         }
         let settings: Value = serde_json::from_slice(&fs::read(pcb.with_extension("kicad_pro"))?)?;
         quality::review(&text, &mut validation, None, &drc, &settings, &board, zones)?;
+        quality::review_loads(&text, &mut validation, &self.loads())?;
         ensure!(
             validation["allowed"] == true && validation["manufacturing_issues"] == json!([]),
             "Manufacturing blocked. Review quality findings {}, DRC {} and zones {}",

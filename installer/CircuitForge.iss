@@ -3,8 +3,12 @@
 ; MCP tasks always target the original Windows user, including all-users installs.
 
 #define AppName "CircuitForge"
-#define AppVersion "0.4.2"
+#define AppVersion "0.4.3"
 #define AppExe "CircuitForge.exe"
+; Pass /DExeSource=<path> to package a build without replacing the root executable.
+#ifndef ExeSource
+#define ExeSource "..\CircuitForge.exe"
+#endif
 
 [Setup]
 SetupIconFile=..\assets\icon.ico
@@ -50,7 +54,7 @@ Name: "gemini"; Description: "Gemini CLI"; GroupDescription: "Let these coding a
 Name: "kiro"; Description: "Kiro"; GroupDescription: "Let these coding agents use CircuitForge:"; Check: OfferAgent('kiro')
 
 [Files]
-Source: "..\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#ExeSource}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion

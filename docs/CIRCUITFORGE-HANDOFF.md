@@ -14,6 +14,14 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## Final board review | 24 December 2026
+
+- `core/src/board/loads.rs`: stated loads, IPC-2221 widths, via groups and connected copper area. Constants are at the top of the file. Findings join `validation.advisories`, so Design checks lists them.
+- `src/project/review.rs`: saved loads and the count of fix rounds in `<store>/review-<key>.json`. `src/api.rs` adds the `image` and `review` queries to `cf_inspect`, `next_step` after a routed commit and `final_review` in manufacturing.
+- `src/diagram.rs` draws tracks, pads and vias at their real size and takes `frame.view` (region, layer, marks).
+- Plane gap advisories are notes in the review because pad clearances on two-layer boards always cause some.
+- Packaged as `CircuitForge-Setup-0.4.3.exe` only, with `python tests/installer.py target/release/circuitforge.exe`. The root executable and both ZIPs are still 0.4.2.
+
 ## Simpler header | 23 December 2026
 
 - The header shows the project name; the full path is its tooltip. Follow agent, Agent review, Autoroute and Run checks are gone, with their dialogs. `cf_draft.autoroute` and `stageBoard` (shove, fabrication profile) remain.

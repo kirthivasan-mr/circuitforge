@@ -73,6 +73,24 @@ $preview.validation
 | cf_manufacture | manufacture | revision of the current committed export. Creates a separate local ZIP after new DRC, parity and ERC checks. Returns the file list, digest and evidence. |
 | cf_open | (MCP only) | path to an export of the bound project, such as a commit or undo output. Rebinds the server so the agent can continue from it. Other projects are refused. |
 
+### Pictures and final review
+
+`cf_inspect {"query":"image"}` returns a PNG of the saved board with copper at its real size. `filter` zooms in on a part, UUID or net, `region_nm` on [x0, y0, x1, y1], and `layer` shows one copper layer. The CLI returns the same data without the picture.
+
+After a routed commit, `cf_transaction` answers with `next_step`, and the agent runs:
+
+~~~json
+{"query":"review","currents_a":{"VCC":1.5,"GND":1.5},"power_w":{"U1":0.6},"temp_rise_c":10}
+~~~
+
+- The loads are kept in `.circuitforge` beside the project and used by every later draft check, Design checks and manufacturing. 0 means negligible. Nets and parts without a stated load are listed under `loads.unknown` and never guessed. A part's `Current` property is a rating, so it is only shown there.
+- `narrow_track` lists each track below the IPC-2221 width and a ready `fix.copper` edit for `cf_draft`. Every track of a net counts as carrying the full current, so branches can be reported although they carry less. Tracks fully under a pour of their net are skipped.
+- `few_vias` compares the current with the vias of one layer change. On a net with a pour, all vias of the net are added up.
+- `hot_part` compares connected copper within 25 mm of the part with the area needed in still air for 40 °C of board warming. `thermal_vias` reports main copper on another layer that is reached by too few vias. `over_rating` compares heat with the `Power` property.
+- `status` is `fix`, `clear` or `stop`. It becomes `stop` after three changed boards. A pause of an hour or `restart:true` starts again. Pictures come back for the whole board, the back copper and up to three marked spots.
+
+These are estimates. They do not model airflow, enclosures, pulsed loads, neighbouring hot parts or chip temperature. The loop is advisory: `cf_manufacture` only reports a missing review in `final_review`. Teardrops and edits to existing pours are not available. Run `python tests/final_review.py <exe>`.
+
 The agent workflow is inspect → draft → read validation → commit → open the output → continue. python tests/agent.py builds the voltage divider from the empty Blank project through MCP alone: placement and wiring, an ERC-blocked mid-wire branch, a refused unsafe junction, layout, a DRC-blocked partial route, a fully routed commit and the export chain.
 
 ## Verified on 16 December 2026
