@@ -21,7 +21,7 @@ CircuitForge is in active development. Passing the checks does not prove that a 
 
 You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or a later 10.0 version](https://www.kicad.org/download/) with its standard libraries.
 
-1. Download `CircuitForge-Setup-0.4.6.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
+1. Download `CircuitForge-Setup-0.4.7.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
 2. Restart those agents.
 3. Open CircuitForge. The first time, a short introduction shows how it works and how agents connect. Then choose **New project** or **Open existing project**.
 
@@ -37,6 +37,12 @@ Click **Connect agents**, leave the ones you want ticked and click **Connect**. 
 Then ask your agent something like *"Build a USB-C powered LED circuit in CircuitForge and route it."* See the [agent guide](docs/PHASE2.md) for the tools.
 
 ## What is new
+
+**0.4.7**: parts that KiCad lacks, and round boards.
+
+- Agents can use symbols and footprints from the project's own libraries. An empty search says where to look next.
+- Agents can make an exactly round board by its diameter. Automatic placement keeps parts inside the circle.
+- Board pictures, size checks and default ground pours work on round boards.
 
 **0.4.6**: fixes for 52 known limits.
 

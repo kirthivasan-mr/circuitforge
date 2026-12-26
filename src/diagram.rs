@@ -203,8 +203,22 @@ pub fn render(frame: &Value) -> Option<String> {
             .as_array()?
             .iter()
             .filter(|g| g["layer"] == "Edge.Cuts")
-            .flat_map(|g| g["points"].as_array().into_iter().flatten())
-            .filter_map(pair)
+            .flat_map(|g| {
+                let points: Vec<_> = g["points"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(pair)
+                    .collect();
+                match points[..] {
+                    // Centre and a point on the circle.
+                    [c, e] if g["kind"] == "circle" => {
+                        let r = (e[0] - c[0]).hypot(e[1] - c[1]);
+                        vec![c.map(|v| v - r), c.map(|v| v + r)]
+                    }
+                    _ => points,
+                }
+            })
             .collect()
     };
     let mut lo = *edges.first()?;

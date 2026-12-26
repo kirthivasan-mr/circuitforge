@@ -1281,6 +1281,9 @@ async function browse(offset = 0) {
           p.doc = docs.find(d => d.symbols.some(s => s.lib === p.lib));
           const instance = p.doc?.symbols.find(s => s.lib === p.lib);
           if (instance) Object.assign(p, {ref:instance.ref,id:instance.id});
+          // A part of the project's own library that is not on a sheet yet is
+          // placed like an installed one.
+          else p.source = 'kicad';
         }
       }
     }

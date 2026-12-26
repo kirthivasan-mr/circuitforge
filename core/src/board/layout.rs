@@ -92,6 +92,8 @@ pub struct Sheet {
 pub struct Options {
     /// Width and height of the working area on the blank template.
     pub area: Option<[i64; 2]>,
+    /// The working area is the circle inside `area`.
+    pub round: bool,
     /// Move overlapping parts apart instead of refusing them.
     pub spread: bool,
 }
@@ -138,9 +140,8 @@ fn outline_area(b: &Node) -> Result<placement::Limits> {
                 arc_points(g, &mut points)?;
             }
             "gr_circle" => {
-                let (c, e) = (get("center")?, get("end")?);
-                let r = ((c[0] - e[0]) as f64).hypot((c[1] - e[1]) as f64).round() as i64;
-                points.extend([c.map(|v| v - r), c.map(|v| v + r)]);
+                let (lo, hi, _) = circle_bounds(g)?;
+                points.extend([lo, hi]);
             }
             "gr_poly" => {
                 for p in g.all("pts").flat_map(|p| p.all("xy")) {
@@ -202,6 +203,11 @@ pub fn populate_design(
             [0, 1].map(|i| [placement::LIMITS[i][0], placement::LIMITS[i][0] + size[i]])
         }
         None => placement::LIMITS,
+    };
+    let round = if template {
+        options.round && options.area.is_some()
+    } else {
+        placement::rectangle(&parsed).is_ok_and(|(g, _, _)| g.tag() == "gr_circle")
     };
     let source = netlist;
     let mut netlist = resolved(source)?;
@@ -299,6 +305,7 @@ pub fn populate_design(
         .sort_by(|a, b| a.reference.cmp(&b.reference));
     let overrides = placement::overrides(&netlist, placements, &limits)?;
     let mut plan = placement::Plan::new(limits);
+    plan.round = round;
     for index in placement::order(&netlist)? {
         let c = &netlist.components[index];
         // One symbol, or every unit of a multi-unit part, on any sheet.
@@ -506,6 +513,7 @@ pub fn populate_design(
         let poses = plan.spread()?;
         let again = Options {
             area: options.area,
+            round: options.round,
             spread: false,
         };
         let sorted: Vec<Sheet> = sheets

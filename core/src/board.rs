@@ -220,6 +220,13 @@ pub fn has_layout_ids(s: &str, uid: impl Fn(&str) -> String) -> Result<bool> {
             .is_some_and(|id| id.len() == 36 && uid(id) == f.field("uuid"))
     }))
 }
+/// Corners of the square around a gr_circle, and its radius.
+fn circle_bounds(g: &Node) -> Result<([i64; 2], [i64; 2], i64)> {
+    let get = |key: &str| pos(g.all(key).next().context("circle point")?);
+    let (c, e) = (get("center")?, get("end")?);
+    let r = ((c[0] - e[0]) as f64).hypot((c[1] - e[1]) as f64).round() as i64;
+    Ok((c.map(|v| v - r), c.map(|v| v + r), r))
+}
 pub fn inspect(s: &str) -> Result<Value> {
     let n = root(s)?;
     ensure!(n.tag() == "kicad_pcb", "expected board");
@@ -249,6 +256,9 @@ pub fn inspect(s: &str) -> Result<Value> {
         } else if g.tag() == "gr_arc" {
             curved = true;
             complex |= !arc_points(g, &mut points)?;
+        } else if g.tag() == "gr_circle" {
+            let (lo, hi, _) = circle_bounds(g)?;
+            points.extend([lo, hi]);
         } else {
             complex = true
         }

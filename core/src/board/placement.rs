@@ -145,6 +145,21 @@ impl Bounds {
             lo_ok && hi_ok
         })
     }
+    /// Whether the points of this rectangle lie in the circle inside `limits`.
+    fn in_circle(self, limits: &Limits, corners: bool) -> bool {
+        let r = (limits[0][1] - limits[0][0]) as f64 / 2.;
+        let c = limits.map(|[lo, hi]| (lo + hi) as f64 / 2.);
+        let mid = [0, 1].map(|i| (self.lo[i] + self.hi[i]) as f64 / 2.);
+        let half = [0, 1].map(|i| (self.hi[i] - self.lo[i]) as f64 / 2.);
+        let signs = if corners {
+            [[1., 1.], [1., -1.], [-1., 1.], [-1., -1.]]
+        } else {
+            [[1., 0.], [-1., 0.], [0., 1.], [0., -1.]]
+        };
+        signs
+            .iter()
+            .all(|s| (mid[0] + s[0] * half[0] - c[0]).hypot(mid[1] + s[1] * half[1] - c[1]) < r)
+    }
     fn overlaps(self, other: Self) -> bool {
         (0..2).all(|i| self.lo[i] < other.hi[i] && other.lo[i] < self.hi[i])
     }
@@ -251,6 +266,8 @@ pub(super) fn overrides<'a>(
 pub(super) struct Plan<'a> {
     pub(super) edges: Vec<Value>,
     pub(super) limits: Limits,
+    /// The board is the circle inside `limits`.
+    pub(super) round: bool,
     defaults: Vec<Bounds>,
     actual: Vec<(&'a str, Bounds)>,
     poses: Vec<Placement>,
@@ -262,11 +279,23 @@ impl<'a> Plan<'a> {
         Self {
             edges: vec![],
             limits,
+            round: false,
             defaults: vec![],
             actual: vec![],
             poses: vec![],
             problems: vec![],
         }
+    }
+    /// Room for a part that is placed automatically, whole courtyard included.
+    fn free(&self, part: Bounds) -> bool {
+        part.inside(&self.limits)
+            && (!self.round || part.edge.is_some() || part.in_circle(&self.limits, true))
+    }
+    /// A stated position. A courtyard is often round itself, such as that of a
+    /// mounting hole, so only the middle of each side has to be on a round board.
+    fn accepts(&self, part: Bounds) -> bool {
+        part.inside(&self.limits)
+            && (!self.round || part.edge.is_some() || part.in_circle(&self.limits, false))
     }
     /// Every overlap and off-board part in one message, with the distance to move.
     pub(super) fn finish(&self) -> Result<()> {
@@ -288,7 +317,7 @@ impl<'a> Plan<'a> {
         let mut set: Vec<Bounds> = vec![];
         for i in order {
             let part = rects[i];
-            if part.inside(&self.limits) && !set.iter().any(|b| part.overlaps(*b)) {
+            if self.accepts(part) && !set.iter().any(|b| part.overlaps(*b)) {
                 set.push(part);
                 continue;
             }
@@ -326,7 +355,7 @@ impl<'a> Plan<'a> {
                     let mut wide = to;
                     wide.lo = wide.lo.map(|v| v - GAP + 1);
                     wide.hi = wide.hi.map(|v| v + GAP - 1);
-                    if to.inside(&self.limits) && !set.iter().any(|b| wide.overlaps(*b)) {
+                    if self.free(to) && !set.iter().any(|b| wide.overlaps(*b)) {
                         best = Some((d, [x, y]));
                     }
                 }
@@ -381,7 +410,7 @@ impl<'a> Plan<'a> {
         };
         let fits = |&xy: &Point| {
             let rect = shape.at(xy, 0);
-            rect.inside(&limits) && !self.defaults.iter().any(|b| rect.overlaps(*b))
+            self.free(rect) && !self.defaults.iter().any(|b| rect.overlaps(*b))
         };
         // Keep default slots independent of partial overrides. Search nearby
         // millimetre sites when an unusually large package blocks a slot.
@@ -447,6 +476,14 @@ impl<'a> Plan<'a> {
         }
         if let Some((axis, high)) = rect.edge {
             self.edges.push(json!({"reference":reference,"edge":SIDES[axis*2+high as usize],"overhang_nm":rect.overhang,"marker":shape.edge.is_some()}));
+        }
+        if rect.inside(&limits) && !self.accepts(rect) {
+            self.problems.push(format!(
+                "off-board courtyard for {reference}: it is outside the round board, centre {}, {} mm and diameter {} mm",
+                (limits[0][0] + limits[0][1]) as f64 / 2e6,
+                (limits[1][0] + limits[1][1]) as f64 / 2e6,
+                (limits[0][1] - limits[0][0]) as f64 / 1e6
+            ));
         }
         if !rect.inside(&limits) {
             let out = [0, 1].map(|i| {
@@ -555,6 +592,17 @@ pub struct BoardSize {
     pub margin_nm: Option<i64>,
     pub grid_nm: Option<i64>,
     pub corner_radius_nm: Option<i64>,
+    /// A round board. `origin` is the corner of the square around it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameter_nm: Option<i64>,
+}
+impl BoardSize {
+    /// The stated width and height.
+    pub fn area(&self) -> Option<Point> {
+        self.diameter_nm
+            .map(|d| [d, d])
+            .or(self.width_nm.zip(self.height_nm).map(|(w, h)| [w, h]))
+    }
 }
 
 fn envelope(n: &Node) -> Result<(Point, Point)> {
@@ -601,13 +649,19 @@ pub fn size_review(text: &str, model: &Value) -> Result<Value> {
     Ok(json!({"courtyard_bounds_nm":[lo,hi],"outline_area_ratio":ratio,"oversized":oversized}))
 }
 
+/// The one graphic that is the whole outline, a rectangle or a circle, and the
+/// corners of the area it covers.
 pub(super) fn rectangle<'a, 'b>(n: &'a Node<'b>) -> Result<(&'a Node<'b>, Point, Point)> {
     let mut edges = n.kids.iter().filter(|v| v.field("layer") == "Edge.Cuts");
     let r = edges.next().context("missing Edge.Cuts")?;
     ensure!(
-        r.tag() == "gr_rect" && edges.next().is_none() && !locked(r),
-        "requires one unlocked rectangular outline"
+        matches!(r.tag(), "gr_rect" | "gr_circle") && edges.next().is_none() && !locked(r),
+        "requires one unlocked rectangular or circular outline"
     );
+    if r.tag() == "gr_circle" {
+        let (lo, hi, _) = circle_bounds(r)?;
+        return Ok((r, lo, hi));
+    }
     let a = pos(r.all("start").next().context("outline start")?)?;
     let b = pos(r.all("end").next().context("outline end")?)?;
     Ok((
@@ -625,7 +679,29 @@ pub fn resize(
 ) -> Result<String> {
     let n = root(text)?;
     let (rect, old_lo, old_hi) = rectangle(&n)?;
-    let (mut lo, mut hi) = match (options.width_nm, options.height_nm) {
+    let circle = options.diameter_nm.is_some();
+    ensure!(
+        !circle
+            || [
+                options.width_nm,
+                options.height_nm,
+                options.corner_radius_nm,
+                options.margin_nm,
+                options.grid_nm
+            ]
+            .iter()
+            .all(Option::is_none),
+        "diameter_nm makes a round board. Combine it only with origin"
+    );
+    ensure!(
+        options.area().is_some() || rect.tag() == "gr_rect",
+        "a round outline is not fitted to the parts. Pass diameter_nm, or width_nm and height_nm for a rectangle"
+    );
+    let stated = options.area();
+    let (width, height) = stated.map_or((options.width_nm, options.height_nm), |a| {
+        (Some(a[0]), Some(a[1]))
+    });
+    let (mut lo, mut hi) = match (width, height) {
         (Some(w), Some(h)) => {
             ensure!(
                 (1..=2_000_000_000).contains(&w) && (1..=2_000_000_000).contains(&h),
@@ -664,7 +740,7 @@ pub fn resize(
             (&mut hi[i], old_hi[i])
         };
         // A stated size was already the area the parts were placed in.
-        if options.width_nm.is_some() {
+        if stated.is_some() {
             ensure!(
                 options.origin.is_none_or(|o| o == old_lo),
                 "board would move an aligned connector off its edge"
@@ -673,11 +749,39 @@ pub fn resize(
         }
         *v = old;
     }
+    let stroke = || -> Result<_> { Ok(rect.all("stroke").next().context("outline stroke")?.s) };
+    if circle {
+        // The centre is a whole number of nanometres, so an odd diameter is refused.
+        let d = hi[0] - lo[0];
+        ensure!(
+            d % 2 == 0 && d >= 2 * MM,
+            "diameter_nm must be even and at least 2 mm"
+        );
+        let c = lo.map(|v| v + d / 2);
+        let out = format!(
+            "(gr_circle(center {})(end {}){}(fill no)(layer \"Edge.Cuts\")(uuid \"{}\"))",
+            edit::point(c)?,
+            edit::point([c[0] + d / 2, c[1]])?,
+            stroke()?,
+            uuid()?
+        );
+        return edit::apply(text, vec![(rect.r.clone(), out)]);
+    }
     let radius = options.corner_radius_nm.unwrap_or(0);
     ensure!(
         radius >= 0 && (0..2).all(|i| radius < (hi[i] - lo[i] + 1) / 2),
-        "invalid corner radius"
+        "invalid corner radius: it must be under half the shorter side. For a round board pass diameter_nm alone"
     );
+    if radius == 0 && rect.tag() == "gr_circle" {
+        let out = format!(
+            "(gr_rect(start {})(end {}){}(fill no)(layer \"Edge.Cuts\")(uuid \"{}\"))",
+            edit::point(lo)?,
+            edit::point(hi)?,
+            stroke()?,
+            uuid()?
+        );
+        return edit::apply(text, vec![(rect.r.clone(), out)]);
+    }
     if radius == 0 {
         return edit::apply(
             text,
@@ -693,7 +797,7 @@ pub fn resize(
             ],
         );
     }
-    let stroke = rect.all("stroke").next().context("outline stroke")?.s;
+    let stroke = stroke()?;
     let mut out = String::new();
     let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
     let offset = |a: Point, b: Point| [0, 1].map(|i| a[i] + (b[i] - a[i]).signum() * radius);
@@ -747,6 +851,78 @@ mod sizing_tests {
             })?;
             assert_eq!(v["oversized"], true, "{w} x {h}");
         }
+        Ok(())
+    }
+    #[test]
+    fn round_board() -> Result<()> {
+        let src = r#"(kicad_pcb (gr_rect(start 10 10)(end 110 80)(stroke(width 0.05))(fill no)(layer "Edge.Cuts")(uuid "a")))"#;
+        let size = |d| BoardSize {
+            diameter_nm: Some(d),
+            ..Default::default()
+        };
+        let made = resize(src, &size(70 * MM), &[], || Ok("id".into()))?;
+        let n = root(&made)?;
+        let c = n.all("gr_circle").next().unwrap();
+        assert_eq!(pos(c.all("center").next().unwrap())?, [45 * MM, 45 * MM]);
+        assert_eq!(pos(c.all("end").next().unwrap())?, [80 * MM, 45 * MM]);
+        assert_eq!(
+            inspect(&made)?["edge_bbox_size_nm"],
+            json!([70 * MM, 70 * MM])
+        );
+        assert_eq!(outline::loops(&n)?.len(), 1);
+        // It can be changed again, but not fitted.
+        let small = resize(&made, &size(50 * MM), &[], || Ok("id".into()))?;
+        assert_eq!(rectangle(&root(&small)?)?.2, [60 * MM, 60 * MM]);
+        assert!(resize(&made, &BoardSize::default(), &[], || Ok("id".into())).is_err());
+        let square = BoardSize {
+            width_nm: Some(40 * MM),
+            height_nm: Some(30 * MM),
+            ..Default::default()
+        };
+        let back = resize(&made, &square, &[], || Ok("id".into()))?;
+        assert_eq!(rectangle(&root(&back)?)?.2, [50 * MM, 40 * MM]);
+        let mixed = BoardSize {
+            corner_radius_nm: Some(MM),
+            ..size(70 * MM)
+        };
+        assert!(resize(src, &mixed, &[], || Ok("id".into())).is_err());
+        assert!(resize(src, &size(70 * MM + 1), &[], || Ok("id".into())).is_err());
+        Ok(())
+    }
+    #[test]
+    fn parts_stay_on_a_round_board() -> Result<()> {
+        let fp = root(r#"(footprint "R" (fp_rect (start -2 -2)(end 2 2)(layer "F.CrtYd")))"#)?;
+        let part = Bounds::courtyard(&fp)?;
+        let at = |x: i64, y: i64| Placement {
+            reference: "R1".into(),
+            x_nm: x * MM,
+            y_nm: y * MM,
+            rotation: 0,
+            edge: None,
+        };
+        let plan = |p: Placement| -> Result<Plan> {
+            let mut plan = Plan::new([[10 * MM, 80 * MM]; 2]);
+            plan.round = true;
+            plan.place("R1", 1, [0, 0], part, Some(&p))?;
+            Ok(plan)
+        };
+        plan(at(45, 45))?.finish()?;
+        plan(at(45, 77))?.finish()?;
+        let corner = plan(at(14, 14))?;
+        let message = corner.finish().unwrap_err().to_string();
+        assert!(message.contains("round board"), "{message}");
+        let mut plan = Plan::new([[10 * MM, 80 * MM]; 2]);
+        plan.round = true;
+        let names: Vec<_> = (1..=30).map(|i| format!("R{i}")).collect();
+        for name in &names {
+            plan.place(name, 30, [0, 0], part, None)?;
+        }
+        plan.finish()?;
+        assert!(
+            plan.actual
+                .iter()
+                .all(|(_, b)| b.in_circle(&plan.limits, true))
+        );
         Ok(())
     }
     #[test]

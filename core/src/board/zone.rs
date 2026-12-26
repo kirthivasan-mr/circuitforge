@@ -465,7 +465,11 @@ pub fn default_zones(text: &str, zones: &mut [Zone], inset: i64) -> Result<()> {
         return Ok(());
     }
     let board = root(text)?;
-    let (_, a, b) = super::placement::rectangle(&board)?;
+    // KiCad clips the fill to outlines that are not rectangles.
+    let edge = super::outline::loops(&board)?.swap_remove(0);
+    let side = |i: usize| edge.iter().map(move |p| p[i]);
+    let a = [0, 1].map(|i| side(i).min().unwrap());
+    let b = [0, 1].map(|i| side(i).max().unwrap());
     let data = super::pads(text)?;
     let mut contacts = Vec::new();
     for f in data["footprints"].as_array().unwrap() {

@@ -118,6 +118,33 @@ pub fn scan(library: &str, src: &str) -> Result<Vec<Entry>> {
     }
     Ok(result)
 }
+/// Files a project's sym-lib-table or fp-lib-table keeps inside the project, as
+/// (library, path below the project folder). Others are left out.
+pub fn project_table(src: &str) -> Result<Vec<(String, String)>> {
+    let n = root(src)?;
+    ensure!(
+        matches!(n.tag(), "sym_lib_table" | "fp_lib_table"),
+        "expected a KiCad library table"
+    );
+    Ok(n.all("lib")
+        .filter(|l| {
+            l.field("type") == "KiCad"
+                && !l
+                    .kids
+                    .iter()
+                    .any(|k| k.s == "disabled" || k.tag() == "disabled")
+        })
+        .filter_map(|l| {
+            let get = |key| l.all(key).next().map(|k| decoded(k, 1));
+            let uri = get("uri")?.replace('\\', "/");
+            let path = uri.strip_prefix("${KIPRJMOD}/")?;
+            let inside = path
+                .split('/')
+                .all(|p| !matches!(p, "" | "." | "..") && !p.contains(':'));
+            inside.then(|| Some((get("name")?, path.to_owned())))?
+        })
+        .collect())
+}
 /// Flatten derived properties and rename the base's nested unit identifiers.
 pub fn resolve(id: &str, src: &str) -> Result<String> {
     let n = root(src)?;
@@ -171,6 +198,27 @@ pub fn detail(text: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn project_table_stays_inside_the_project() {
+        let lib = |name: &str, uri: &str, more: &str| {
+            format!(
+                r#"(lib (name "{name}")(type "KiCad")(uri "{uri}")(options "")(descr ""){more})"#
+            )
+        };
+        let src = format!(
+            "(sym_lib_table (version 7){}{}{}{}{})",
+            lib("Mine", "${KIPRJMOD}/lib/Mine.kicad_sym", ""),
+            lib("Off", "${KIPRJMOD}/Off.kicad_sym", "(disabled)"),
+            lib("Up", "${KIPRJMOD}/../Up.kicad_sym", ""),
+            lib("Abs", "C:/Abs.kicad_sym", ""),
+            lib("Drive", "${KIPRJMOD}/C:/Abs.kicad_sym", ""),
+        );
+        assert_eq!(
+            project_table(&src).unwrap(),
+            [("Mine".to_owned(), "lib/Mine.kicad_sym".to_owned())]
+        );
+        assert!(project_table("(kicad_sch)").is_err());
+    }
     #[test]
     fn derived_units() {
         let src = r#"(kicad_symbol_lib (symbol "Child" (extends "Base")(property "Value" "Child"))

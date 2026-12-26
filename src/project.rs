@@ -206,7 +206,8 @@ fn walk(p: &Path, to: Option<&Path>, skipped: &mut Vec<Value>) -> Result<String>
     }
     Ok(hash(serde_json::to_vec(&manifest)?))
 }
-fn footprint(id: &str) -> Result<String> {
+/// A footprint from the project's own libraries or the installed ones.
+fn footprint(project: &Path, id: &str) -> Result<String> {
     let (group, name) = id.split_once(':').context("invalid package ID")?;
     ensure!(
         [group, name].iter().all(|s| !s.is_empty()
@@ -215,6 +216,10 @@ fn footprint(id: &str) -> Result<String> {
             && !matches!(*s, "." | "..")),
         "invalid package ID"
     );
+    if let Some(folder) = catalog::project_libraries(project, false)?.get(group) {
+        return fs::read_to_string(folder.join(format!("{name}.kicad_mod")))
+            .with_context(|| format!("Missing {id} in the project's footprint library {group}"));
+    }
     let relative = format!("{group}.pretty/{name}.kicad_mod");
     let exe = cli();
     let mut roots = Vec::new();
@@ -876,6 +881,7 @@ impl Project {
         // Added parts of a large design only need room until they are placed.
         let wide = board::LayoutOptions {
             area: Some([500_000_000; 2]),
+            round: false,
             spread: false,
         };
         board::populate_design(
@@ -898,7 +904,7 @@ impl Project {
             } else {
                 options
             },
-            footprint,
+            |id| footprint(base, id),
             layout_id,
         )
     }
@@ -926,9 +932,11 @@ impl Project {
             "source changed"
         );
         let fitted = if blank {
+            let side = |i: usize| options.area.filter(|_| !options.round).map(|a| a[i]);
             let size = board::BoardSize {
-                width_nm: options.area.map(|a| a[0]),
-                height_nm: options.area.map(|a| a[1]),
+                width_nm: side(0),
+                height_nm: side(1),
+                diameter_nm: options.area.filter(|_| options.round).map(|a| a[0]),
                 ..Default::default()
             };
             board::resize(&text, &size, &edges, uuid)?
@@ -1068,9 +1076,10 @@ impl Project {
                 "Export and reopen the schematic before generating the PCB"
             );
             fit |= board::is_template(&fs::read_to_string(&p)?)?;
-            let size = board.as_ref().and_then(|b| b.width_nm.zip(b.height_nm));
+            let size = board.as_ref().and_then(board::BoardSize::area);
             let options = board::LayoutOptions {
-                area: size.map(|(w, h)| [w, h]),
+                area: size,
+                round: board.as_ref().is_some_and(|b| b.diameter_nm.is_some()),
                 spread: false,
             };
             let made = self.populate(&base, placements, false, &options)?;
@@ -1202,6 +1211,7 @@ impl Project {
             let path = candidate.join(&op.file);
             let text = fs::read_to_string(&path)?;
             let external = catalog::definitions(
+                &candidate,
                 op.symbols
                     .iter()
                     .filter(|a| a.id.is_none())
@@ -1214,7 +1224,7 @@ impl Project {
                 instance(&op.file).as_deref(),
                 uuid,
                 &external,
-                footprint,
+                |id| footprint(&candidate, id),
             )?;
             let new: std::collections::HashSet<String> =
                 op.symbols.iter().map(|s| s.reference.clone()).collect();
@@ -1618,7 +1628,14 @@ mod package_tests {
                 "(export (version E)(design (sheet (name /)))(components {components})(nets (net (name A){})(net (name B){})))",
                 nets[0], nets[1]
             );
-            let pcb = board::populate(blank, &sch, &netlist, &[], footprint, |_| uuid().unwrap())?;
+            let pcb = board::populate(
+                blank,
+                &sch,
+                &netlist,
+                &[],
+                |id| footprint(Path::new("samples/Blank"), id),
+                |_| uuid().unwrap(),
+            )?;
             let data = board::pads(&pcb)?;
             assert_eq!(data["footprints"].as_array().unwrap().len(), group.len());
             for f in data["footprints"].as_array().unwrap() {
@@ -1652,7 +1669,8 @@ mod package_tests {
                     &sch,
                     &netlist,
                     &[],
-                    |key| Ok(footprint(key)?.replace("(pad \"2\"", "(pad \"1\"")),
+                    |key| Ok(footprint(Path::new("samples/Blank"), key)?
+                        .replace("(pad \"2\"", "(pad \"1\"")),
                     |_| uuid().unwrap()
                 )
                 .is_err()

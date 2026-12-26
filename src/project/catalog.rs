@@ -1,5 +1,5 @@
 use super::*;
-use board::catalog::{Entry, detail, kind, resolve_many, scan};
+use board::catalog::{Entry, detail, kind, project_table, resolve_many, scan};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -126,8 +126,68 @@ fn load(root: &Path, fp: &Path, path: Option<&Path>, slot: &mut Option<Cache>) -
     *slot = Some(index);
     Ok(())
 }
-/// Only paths enumerated from the installed directory are ever read.
+/// Libraries the project keeps in its own folder and names in its table. As in
+/// KiCad they come before installed ones with the same name.
+pub(super) fn project_libraries(
+    project: &Path,
+    symbols: bool,
+) -> Result<BTreeMap<String, PathBuf>> {
+    let table = project.join(if symbols {
+        "sym-lib-table"
+    } else {
+        "fp-lib-table"
+    });
+    if !table.is_file() {
+        return Ok(BTreeMap::new());
+    }
+    let list = project_table(&fs::read_to_string(&table)?)
+        .with_context(|| format!("reading {}", table.display()))?;
+    Ok(list
+        .into_iter()
+        .map(|(name, path)| (name, project.join(path)))
+        .collect())
+}
+/// Definitions in the project's own symbol libraries. The built-in library is
+/// listed separately. Unreadable libraries are reported, not hidden.
+fn project_symbols(project: &Path) -> Result<(Vec<Value>, Vec<String>)> {
+    let (mut defs, mut errors) = (vec![], vec![]);
+    for (name, path) in project_libraries(project, true)? {
+        if name == "CircuitForge" {
+            continue;
+        }
+        let read = || -> Result<Vec<Value>> {
+            let src = fs::read_to_string(&path)?;
+            let ids: Vec<_> = scan(&name, &src)?.into_iter().map(|e| e.lib).collect();
+            resolve_many(ids.iter().map(String::as_str), &src)?
+                .values()
+                .map(|text| detail(text))
+                .collect()
+        };
+        match read() {
+            Ok(list) => defs.extend(list),
+            Err(e) => errors.push(format!("project symbol library {name}: {e:#}")),
+        }
+    }
+    Ok((defs, errors))
+}
+/// Footprint names in the project's own libraries.
+fn project_footprints(project: &Path) -> Result<(BTreeMap<String, PathBuf>, Vec<String>)> {
+    let (mut names, mut errors) = (BTreeMap::new(), vec![]);
+    for (group, folder) in project_libraries(project, false)? {
+        match files(&folder, "kicad_mod") {
+            Ok(list) => names.extend(
+                list.into_iter()
+                    .map(|(name, path)| (format!("{group}:{name}"), path)),
+            ),
+            Err(e) => errors.push(format!("project footprint library {group}: {e:#}")),
+        }
+    }
+    Ok((names, errors))
+}
+/// Only paths enumerated from the project's tables or the installed directory
+/// are ever read.
 pub(super) fn definitions<'a>(
+    project: &Path,
     ids: impl Iterator<Item = &'a str>,
 ) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
@@ -137,17 +197,24 @@ pub(super) fn definitions<'a>(
         groups.entry(group).or_default().insert(id);
     }
     if !groups.is_empty() {
-        let libs = files(&directory(true), "kicad_sym")?;
+        let own = project_libraries(project, true)?;
+        let libs = if groups.keys().all(|g| own.contains_key(*g)) {
+            BTreeMap::new()
+        } else {
+            files(&directory(true), "kicad_sym")?
+        };
         for (group, ids) in groups {
-            let src = fs::read_to_string(
-                libs.get(group)
-                    .with_context(|| format!("missing KiCad library {group}"))?,
-            )?;
-            out.extend(resolve_many(ids, &src)?);
+            let path = own.get(group).or_else(|| libs.get(group)).with_context(|| {
+                format!("missing symbol library {group}: it is not installed with KiCad. {ADD_LIBRARY}")
+            })?;
+            let src =
+                fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+            out.extend(resolve_many(ids, &src).with_context(|| format!("symbol library {group}"))?);
         }
     }
     Ok(out)
 }
+const ADD_LIBRARY: &str = "For a part KiCad lacks, save a symbol made from its datasheet as NAME.kicad_sym in the project folder and add (lib (name \"NAME\")(type \"KiCad\")(uri \"${KIPRJMOD}/NAME.kicad_sym\")(options \"\")(descr \"\")) to sym-lib-table. Footprints go in NAME.pretty and fp-lib-table. Then use source project";
 fn matches(query: &Value, e: &Entry) -> bool {
     if query["pin_count"]
         .as_u64()
@@ -205,7 +272,30 @@ fn page<'a>(a: &Value, entries: impl Iterator<Item = &'a Entry>) -> Result<Value
         json!({"symbols":hits[offset..end],"total":hits.len(),"next":(end<hits.len()).then_some(end)}),
     )
 }
+fn footprint_page<'a>(a: &Value, names: impl Iterator<Item = &'a String>) -> Result<Value> {
+    let q = a["filter"].as_str().unwrap_or("").to_lowercase();
+    let names = names
+        .filter(|s| {
+            s.to_lowercase().contains(&q) && a["symbol"].as_str().is_none_or(|id| id == s.as_str())
+        })
+        .collect::<Vec<_>>();
+    let start = a["offset"].as_u64().unwrap_or(0) as usize;
+    ensure!(start <= names.len(), "invalid offset");
+    let end = names.len().min(start + 25);
+    Ok(
+        json!({"footprints":names[start..end],"total":names.len(),"next":(end<names.len()).then_some(end)}),
+    )
+}
 impl Project {
+    /// The project's own libraries first, since new parts are placed from them,
+    /// then symbols that only exist inside its sheets.
+    fn project_defs(&self) -> Result<(Vec<Value>, Vec<String>)> {
+        let (mut defs, errors) = project_symbols(&self.root)?;
+        for doc in self.scene()?["schematics"].as_array().unwrap() {
+            defs.extend(doc["contents"]["defs"].as_array().unwrap().iter().cloned())
+        }
+        Ok((defs, errors))
+    }
     pub fn catalog(&self, a: &Value, revision: &Value, workspace: bool) -> Result<Value> {
         if a.get("ids").is_some() || a.get("filters").is_some() {
             ensure!(
@@ -263,39 +353,38 @@ impl Project {
                     .into_iter()
                     .find(|d| d["lib"] == id)
                     .context("unknown built-in")?
-            } else if source == "project" {
-                let scene = self.scene()?;
-                scene["schematics"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .flat_map(|s| s["contents"]["defs"].as_array().unwrap())
-                    .find(|d| d["lib"] == id)
-                    .context("missing project symbol")?
-                    .clone()
+            } else if source == "project"
+                && let Some(def) = self.project_defs()?.0.into_iter().find(|d| d["lib"] == id)
+            {
+                def
             } else {
-                let defs = definitions(std::iter::once(id))?;
+                let defs = definitions(&self.root, std::iter::once(id))?;
                 detail(defs.get(id).context("missing installed symbol")?)?
             };
             let filter = a["filter"].as_str().unwrap_or("").to_ascii_lowercase();
             let mut packages = vec![];
             let mut skipped = 0;
-            let dir = directory(false);
-            for (group, folder) in files(&dir, "pretty")? {
+            let own = project_libraries(&self.root, false)?;
+            let mut groups = files(&directory(false), "pretty")?;
+            groups.retain(|group, _| !own.contains_key(group));
+            let mut modules = project_footprints(&self.root)?.0;
+            for (group, folder) in groups {
                 for (name, path) in files(&folder, "kicad_mod")? {
-                    let module = format!("{group}:{name}");
-                    if !module.to_ascii_lowercase().contains(&filter)
-                        || !board::packages::candidate(&def, &module)
-                    {
-                        continue;
-                    }
-                    match fs::read_to_string(&path)
-                        .map_err(anyhow::Error::from)
-                        .and_then(|src| board::packages::verify(&def, &module, &src))
-                    {
-                        Ok(info) => packages.push(info),
-                        Err(_) => skipped += 1,
-                    }
+                    modules.insert(format!("{group}:{name}"), path);
+                }
+            }
+            for (module, path) in modules {
+                if !module.to_ascii_lowercase().contains(&filter)
+                    || !board::packages::candidate(&def, &module)
+                {
+                    continue;
+                }
+                match fs::read_to_string(&path)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|src| board::packages::verify(&def, &module, &src))
+                {
+                    Ok(info) => packages.push(info),
+                    Err(_) => skipped += 1,
                 }
             }
             packages.sort_by_key(|p| {
@@ -319,6 +408,16 @@ impl Project {
                 json!({"revision":revision,"symbol":id,"packages":packages[start..end],"skipped":skipped,"total":packages.len(),"next":(end<packages.len()).then_some(end),"note":"Numbering verified only. Body is F.Fab extent. Pitch is minimum pad-center spacing. Check the manufacturer drawing."}),
             );
         }
+        if a["item"] == "footprint" && source == "project" {
+            let (names, errors) = project_footprints(&self.root)?;
+            let mut v = footprint_page(a, names.keys())?;
+            v["revision"] = revision.clone();
+            if !errors.is_empty() {
+                v["library_errors"] = json!(errors);
+            }
+            return Ok(v);
+        }
+        let mut errors = vec![];
         let mut defs = BTreeMap::new();
         let mut result = match source {
             "builtin" | "project" => {
@@ -335,11 +434,9 @@ impl Project {
                         add(d)
                     }
                 } else {
-                    for doc in self.scene()?["schematics"].as_array().unwrap() {
-                        for d in doc["contents"]["defs"].as_array().unwrap() {
-                            add(d.clone())
-                        }
-                    }
+                    let (list, unread) = self.project_defs()?;
+                    errors = unread;
+                    list.into_iter().for_each(&mut add);
                 }
                 page(
                     a,
@@ -362,21 +459,9 @@ impl Project {
                 }
                 let c = slot.as_ref().unwrap();
                 if a["item"] == "footprint" {
-                    let q = a["filter"].as_str().unwrap_or("").to_lowercase();
-                    let names = c
-                        .footprints
-                        .iter()
-                        .filter(|s| {
-                            s.to_lowercase().contains(&q)
-                                && a["symbol"].as_str().is_none_or(|id| id == s.as_str())
-                        })
-                        .collect::<Vec<_>>();
-                    let start = a["offset"].as_u64().unwrap_or(0) as usize;
-                    ensure!(start <= names.len(), "invalid offset");
-                    let end = names.len().min(start + 25);
-                    return Ok(
-                        json!({"revision":revision,"footprints":names[start..end],"total":names.len(),"next":(end<names.len()).then_some(end)}),
-                    );
+                    let mut v = footprint_page(a, c.footprints.iter())?;
+                    v["revision"] = revision.clone();
+                    return Ok(v);
                 }
                 let data = page(
                     a,
@@ -404,7 +489,7 @@ impl Project {
                         data["symbols"][0]["lib"] == id,
                         "symbol does not match this page"
                     );
-                    let content = definitions(std::iter::once(id))?;
+                    let content = definitions(&self.root, std::iter::once(id))?;
                     defs.insert(
                         id.into(),
                         detail(content.get(id).context("missing KiCad symbol")?)?,
@@ -413,6 +498,11 @@ impl Project {
                 data
             }
             _ => anyhow::bail!("unknown library source"),
+        };
+        let own = if compact {
+            project_footprints(&self.root)?.0
+        } else {
+            BTreeMap::new()
         };
         for d in result["symbols"].as_array_mut().unwrap() {
             d["source"] = json!(source);
@@ -423,6 +513,11 @@ impl Project {
                 let mut verified = vec![];
                 if defs.contains_key(id) {
                     let mut candidates = vec![default.clone()];
+                    candidates.extend(
+                        own.keys()
+                            .filter(|f| **f != default && board::packages::candidate(def, f))
+                            .cloned(),
+                    );
                     if source == "kicad"
                         && let Ok(slot) = INDEX.lock()
                         && let Some(index) = slot.as_ref()
@@ -438,7 +533,7 @@ impl Project {
                     }
                     for name in candidates {
                         if !name.is_empty()
-                            && let Ok(src) = footprint(&name)
+                            && let Ok(src) = footprint(&self.root, &name)
                             && board::packages::verify(def, &name, &src).is_ok()
                         {
                             verified.push(name);
@@ -478,6 +573,20 @@ impl Project {
             }
         }
         result["revision"] = revision.clone();
+        if !errors.is_empty() {
+            result["library_errors"] = json!(errors);
+        }
+        if result["total"] == 0 {
+            result["hint"] = match source {
+                "builtin" => json!(
+                    "The built-in library has only 15 generic parts. Search source kicad for real part numbers, then source project for the project's own libraries."
+                ),
+                "kicad" => json!(format!(
+                    "Not in the installed KiCad libraries. Try a shorter part number or source project. {ADD_LIBRARY}"
+                )),
+                _ => json!(ADD_LIBRARY),
+            };
+        }
         result["note"] = json!(
             "Use full:true with exact IDs for pins_by_angle. Verified packages sample up to three numbering matches for resolved symbols. Use item packages for all. Pin xy_nm = symbol xy + offset_nm. Unit 0 pins are common. KiCad default footprints are unverified."
         );

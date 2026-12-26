@@ -1,4 +1,4 @@
-# CircuitForge 0.4.6
+# CircuitForge 0.4.7
 
 See the [README](../README.md) for installation and connecting agents. Sections with a date describe the feature as it was added.
 
@@ -37,7 +37,7 @@ The stated loads stay with the project, so **Design checks** lists the same find
 
 ## Board sizing and quality
 
-`cf_draft` accepts a `board` object. With a starter layout it automatically fits the outline around the rotated courtyard bounds, preserving pad coordinates and edge sides identified by the placement planner. On a placed board request `"board":{}` to refit. The default margin is 3 mm and grid is 0.1 mm. Override `margin_nm` and `grid_nm` or specify `{"width_nm":60000000,"height_nm":40000000,"origin":[10000000,10000000],"corner_radius_nm":2000000}`. Resizing requires one unlocked rectangular Edge.Cuts graphic. Rounded output uses lines and arcs. Verify connector alignment and existing copper when resizing imported boards.
+`cf_draft` accepts a `board` object. With a starter layout it automatically fits the outline around the rotated courtyard bounds, preserving pad coordinates and edge sides identified by the placement planner. On a placed board request `"board":{}` to refit. The default margin is 3 mm and grid is 0.1 mm. Override `margin_nm` and `grid_nm` or specify `{"width_nm":60000000,"height_nm":40000000,"origin":[10000000,10000000],"corner_radius_nm":2000000}`. For a round board pass `{"diameter_nm":70000000}`, with `origin` as the corner of the square around it, to both `cf_layout` and `cf_draft`. Automatic placement keeps whole courtyards inside the circle. Resizing requires one unlocked rectangular or circular Edge.Cuts graphic. Rounded output uses lines and arcs. Verify connector alignment and existing copper when resizing imported boards.
 
 For a rectangular board omit a new zone's outline for an inset pour. Same-layer split zones use their own pad bounds and a shared resistor or net-tie split when identifiable. Supply explicit polygons for complex boundaries or overlapping regions. Island removal is mandatory. Empty and disconnected fills, isolated copper, and copper edge clearance findings that an edit adds or changes prevent saving. Overlapping silkscreen is listed and does not prevent saving. Findings the board already had stay visible and block only manufacturing. Review `validation.blocking_findings` and `validation.zones.warnings` for positions. Other warnings remain advisory.
 
@@ -56,6 +56,8 @@ CircuitForge reads the user's installed KiCad 10 symbol and footprint libraries 
 
 ## Agent reliability build, 20 December 2026
 
+
+Parts that KiCad lacks can come from the project. Save `NAME.kicad_sym` and `NAME.pretty` in the project folder and add them to `sym-lib-table` and `fp-lib-table` with a `${KIPRJMOD}/` path. Source `project` lists them, and they are placed and checked like installed parts. A project library replaces an installed one with the same name. Libraries outside the project folder are not read. Make pins and pads from the datasheet, because CircuitForge compares only their numbers.
 
 For an agent building a starter board, use `cf_inspect` with `{"query":"library","source":"kicad","ids":["Device:C","Device:R"]}`. Use `filters` for several searches or `full:true` to get pin offsets on exact matches. Review numbering and the manufacturer drawing before choosing a footprint.
 

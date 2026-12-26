@@ -14,6 +14,14 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## Project libraries and round boards | 26 December 2026
+
+- `src/project/catalog.rs` reads the project's `sym-lib-table` and `fp-lib-table`. Only entries with a `${KIPRJMOD}/` path inside the project are used, and they come before installed libraries. `definitions` and `footprint` take the project folder.
+- `BoardSize.diameter_nm` writes one `gr_circle`. `Plan.round` keeps automatic placement inside it. A stated position only needs the middle of each courtyard side on the board, because mounting hole courtyards are round.
+- Open: a footprint with a PCB Edge marker still aligns with the square around the circle.
+- `tests/round_custom.py` covers both, from a custom symbol to a routed round board. The router tests overflow in debug builds, so run the Rust tests with `--release`.
+- Packaged as 0.4.7: root exe, both ZIPs and `CircuitForge-Setup-0.4.7.exe`.
+
 ## Fixed limits | 26 December 2026
 
 - [FIX-LIMITS.md](FIX-LIMITS.md) lists what changed, what was checked and what is open: B2 (signing), B4 (Linux) and part of R4.

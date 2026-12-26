@@ -3,7 +3,7 @@
 ; MCP tasks always target the original Windows user, including all-users installs.
 
 #define AppName "CircuitForge"
-#define AppVersion "0.4.6"
+#define AppVersion "0.4.7"
 #define AppExe "CircuitForge.exe"
 ; Pass /DExeSource=<path> to package a build without replacing the root executable.
 #ifndef ExeSource
