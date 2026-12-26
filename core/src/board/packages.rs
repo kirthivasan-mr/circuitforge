@@ -180,17 +180,18 @@ pub(super) fn validate(def: &Value, id: &str, fp: &Node) -> Result<Value> {
             "empty or duplicate pin {number}"
         );
     }
-    ensure!(!map.is_empty(), "no symbol pins for {id}");
     // A pin may own several copper pads (thermal pads with via pads, shield tabs).
     // Unnumbered pads are accepted only when they cannot carry a net: mechanical
     // holes and paste or mask apertures without copper.
     let mut seen: BTreeMap<&str, Vec<[i64; 2]>> = BTreeMap::new();
     let mut ignored = 0;
+    let mut holes = 0;
     for pad in fp.all("pad") {
         let no = pad.arg(1);
         ensure!(pad.all("net").next().is_none(), "assigned pad {no}");
         if unnumbered(pad) {
             ignored += 1;
+            holes += usize::from(pad.arg(2) == "np_thru_hole");
             continue;
         }
         ensure!(
@@ -200,6 +201,11 @@ pub(super) fn validate(def: &Value, id: &str, fp: &Node) -> Result<Value> {
         let point = pos(pad.all("at").next().context("missing pad position")?)?;
         seen.entry(no).or_default().push(point);
     }
+    // A mounting hole has no pins. Any copper pad was refused above.
+    ensure!(
+        !map.is_empty() || holes > 0,
+        "no symbol pins for {id}. Only plain non-plated holes may have none"
+    );
     if let Some(missing) = map.keys().find(|n| !seen.contains_key(*n)) {
         anyhow::bail!("no pad for pin {missing} in {id}");
     }
@@ -259,6 +265,20 @@ mod tests {
             text.replace(")))", "))(pad \"2\" smd rect (at -0.5 0)))"),
         ] {
             assert!(verify(&d, name, &bad).is_err())
+        }
+        // A mounting hole without pins, but no copper pad and no empty package.
+        let hole =
+            json!({"lib":"Mechanical:MountingHole","ki_fp_filters":"MountingHole*","pins":[]});
+        let m3 = "MountingHole:MountingHole_3.2mm_M3";
+        let plain = r#"(footprint "MountingHole_3.2mm_M3" (layer "F.Cu")
+ (pad "" np_thru_hole circle (at 0 0)(size 3.2 3.2)(drill 3.2)(layers "*.Cu" "*.Mask")))"#;
+        assert_eq!(verify(&hole, m3, plain).unwrap()["ignored_pads"], 1);
+        for bad in [
+            plain.replace("np_thru_hole", "thru_hole"),
+            plain.replace("(pad \"\"", "(pad \"1\""),
+            r#"(footprint "MountingHole_3.2mm_M3" (layer "F.Cu"))"#.into(),
+        ] {
+            assert!(verify(&hole, m3, &bad).is_err(), "{bad}")
         }
         // Repeated thermal pads and copper-free paste apertures are accepted.
         let ep = text.replace(

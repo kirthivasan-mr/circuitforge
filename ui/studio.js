@@ -19,13 +19,14 @@ const norm = (a) => ((a % 360) + 360) % 360;
 const same = (a, b) => a.every((x, i) => nm(x) === nm(b[i]));
 const byRef = (a, b) => a.ref.localeCompare(b.ref, 'en', { numeric: true });
 const defFor = (p) => sheet.defs.get(p.lib);
-function initStudio(file) {
+function initStudio(file, keep) {
   generated = starter = null;
   sch = false;
   symbol = wire = null;
   routes = [];
   copper = noCopper();
   picked = new Set();
+  group = new Set();
   pointer = null;
   docs = model.schematics
     .map(({ file, root, contents: d }) => ({
@@ -35,6 +36,7 @@ function initStudio(file) {
       symbols: d.symbols.map((p) => ({ ...p, angle: norm(p.angle), home: { xy: p.xy, angle: norm(p.angle) } })),
       wires: d.wires,
       notes: d.annotations,
+      paper: d.paper,
     }))
     .sort((a, b) => Number(b.root) - Number(a.root));
   sheet = docs[0];
@@ -43,7 +45,8 @@ function initStudio(file) {
   baseline = snapshot();
   cancelTool();
   viewChrome();
-  resetChat();
+  // A reload keeps the conversation. Its edits are part of the saved files or undone.
+  if (!keep || following) resetChat();
 }
 function snapshot() {
   return {
@@ -316,12 +319,12 @@ async function offerRecovery() {
     n = d.labels?.length || 0,
     when = new Date(saved.saved_ms).toLocaleString(),
     what = 'an unsaved draft from ' + when + ' (' + n + (n === 1 ? ' edit' : ' edits') + ')';
-  if (saved.stale || saved.revision !== model.revision) {
+  if (saved.stale) {
     if (confirm('This project changed after ' + what + ' was made, so it cannot be restored here. Discard it? Cancel keeps it on disk and pauses autosave.')) {
       await api('draft_discard');
       recovering = false;
-      log('Discarded stale draft');
-    } else log('Kept a stale draft on disk. Autosave is paused for this project.');
+      log('Discarded the outdated draft');
+    } else log('Kept the outdated draft on disk. Edits are not saved automatically until it is discarded.');
     return;
   }
   const note = d.exported ? ' These edits were already exported to ' + d.exported + '.' : '';
@@ -398,6 +401,7 @@ function setView(on, target = sheet) {
   cancelTool();
   highlight = '';
   picked = new Set();
+  group = new Set();
   if (sch !== on) {
     sch = on;
     viewChrome();
@@ -458,14 +462,15 @@ function studioControls() {
         ' tracks   ·   ' +
         (liveCopper().vias.length + routes.reduce((n, r) => n + (r.vias?.length || 0), 0)) +
         ' vias';
-  $('rotate').disabled = busy || !(placing || (sch ? editableSymbol() : active(chosen)));
+  const several = groupSize();
+  $('rotate').disabled = busy || (!!several && !placing) || !(placing || (sch ? editableSymbol() : active(chosen)));
   $('delete').hidden = !sch && !picked.size;
-  $('delete').disabled = busy || !(sch ? wire || editableSymbol() : picked.size && !pickedItems().some(fixedCopper));
+  $('delete').disabled = busy || !(sch ? several || wire || editableSymbol() : picked.size && !pickedItems().some(fixedCopper));
   $('value').disabled = $('editValue').querySelector('button').disabled = busy || !editableSymbol();
   $('width').disabled = !!line;
   $('copper').disabled = !!line && $('copper').options.length < 3;
   $('flip').hidden = sch;
-  $('flip').disabled = busy || sch || !!preview?.copper || !active(chosen);
+  $('flip').disabled = busy || sch || !!several || !!preview?.copper || !active(chosen);
   $('via').disabled = busy || sch || !line;
   $('via').classList.toggle('on', !!line?.armed);
   $('provider').disabled = $('settings').disabled = busy;
@@ -481,10 +486,10 @@ function symbolList() {
   list.replaceChildren();
   for (const p of [...sheet.symbols].sort(byRef)) {
     if (![p.ref, p.value, p.lib].join(' ').toLowerCase().includes(q)) continue;
-    const b = el('button', '', 'row' + (p === symbol ? ' selected' : ''));
+    const b = el('button', '', 'row' + (p === symbol || group.has(p.id) ? ' selected' : ''));
     b.innerHTML = icon('net');
     b.append(el('span', p.ref), el('small', p.value));
-    b.onclick = () => pickSymbol(p, true);
+    b.onclick = (e) => (e.ctrlKey || e.shiftKey || e.metaKey ? toggleGroup(p) : pickSymbol(p, true));
     list.append(b);
   }
   $('count').textContent = list.childElementCount;
@@ -492,6 +497,7 @@ function symbolList() {
 function pickSymbol(p, focus = false) {
   symbol = p;
   wire = null;
+  group = new Set();
   inspect();
   symbolList();
   if (focus) focusSymbol();
@@ -546,13 +552,32 @@ function inspectSymbol() {
         wire ? 'Delete to remove this segment' : 'Place a part from Library or start a design in chat.',
       ),
     );
+  if (groupSize()) {
+    const items = groupItems();
+    info.replaceChildren(
+      el('h2', groupName(items) + ' selected'),
+      el('small', items.filter((g) => !isWire(g)).map((g) => g.ref).join(', ')),
+      el('small', 'Drag to move · Ctrl+C and Ctrl+V to copy · Delete to remove'),
+    );
+    $('pins').replaceChildren();
+    if (p && !p.locked && items.filter((g) => !isWire(g)).length > 1) {
+      // The other selected symbols get the same value, package or properties.
+      listTargets();
+      for (const box of $('bulkTargets').querySelectorAll('input')) box.checked = group.has(box.value);
+      $('bulkFields').open = true;
+    }
+  }
   controls();
 }
 function moveSymbol(to) {
+  if (groupSize() && symbol) return shiftGroup(to.map((v, i) => v - symbol.xy[i]));
   if (editableSymbol()) commitEdit('Moved ' + symbol.ref, () => (symbol.xy = to));
 }
 $('bulkFields').ontoggle = () => {
-  if (!$('bulkFields').open || !symbol || $('bulkTargets').childElementCount) return;
+  if ($('bulkFields').open && symbol && !$('bulkTargets').childElementCount) listTargets();
+};
+function listTargets() {
+  $('bulkTargets').replaceChildren();
   for (const part of sheet.symbols.filter(s => s !== symbol && !s.locked && !s.ref.startsWith('#')).sort(byRef)) {
     const label = el('label'), input = el('input');
     input.type = 'checkbox';
@@ -560,7 +585,7 @@ $('bulkFields').ontoggle = () => {
     label.append(input, el('span',part.ref+'   '+part.value));
     $('bulkTargets').append(label);
   }
-};
+}
 let componentRequest = 0, packageRequest = 0;
 $('componentDetails').ontoggle = () => {
   if ($('componentDetails').open) loadPackages();
@@ -685,6 +710,7 @@ $('rotate').onclick = () => {
 };
 $('delete').onclick = () => {
   if (!sch) return deleteCopper();
+  if (groupSize()) return deleteGroup();
   commitEdit('Removed ' + (wire ? 'wire' : symbol.ref), () => {
     const freed = wire ? wire.points : pinsOf(symbol).map((p) => p.xy);
     if (wire) sheet.wires = sheet.wires.filter((w) => w !== wire);
@@ -733,9 +759,10 @@ function pathLine(points, color, width = 0.22) {
 function drawSymbol(p) {
   const def = defFor(p),
     [x, y] = p.xy,
-    main = p === symbol ? '#4cc2ff' : '#f6c47b';
+    marked = p === symbol || group.has(p.id),
+    main = marked ? '#4cc2ff' : '#f6c47b';
   const pins = pinsOf(p);
-  if (p === symbol) {
+  if (marked) {
     const dx = Math.max(3.6, ...pins.map((k) => Math.abs(k.xy[0] - x) + 0.65)),
       dy = Math.max(3.6, ...pins.map((k) => Math.abs(k.xy[1] - y) + 1.7));
     c.fillStyle = '#0d99ff1f';
@@ -781,11 +808,19 @@ function drawSymbol(p) {
     if (!power || mode === 'route') circle(...k.xy, Math.max(0.22, 1.5 / S), mode === 'route' ? '#fff' : '#80cde2');
   }
 }
+// The paper and its frame, as KiCad shows them.
+function drawPaper([w, h]) {
+  c.strokeStyle = '#5a5a5a';
+  c.lineWidth = 1 / S;
+  c.strokeRect(0, 0, w, h);
+  c.strokeRect(10, 10, w - 20, h - 20);
+}
 function drawSheet() {
+  if (sheet.paper) drawPaper(sheet.paper);
   for (const w of sheet.wires)
     pathLine(
       w.points,
-      wire === w
+      wire === w || group.has(w.id)
         ? '#fff'
         : w.kind === 'bus'
           ? '#609df0'
@@ -837,6 +872,7 @@ function drawSheet() {
     drawText(sheetText({ symbols: [ghost] }));
     c.globalAlpha = 1;
   }
+  drawBox();
   drawRubber();
 }
 function drawTracks() {
@@ -1168,7 +1204,22 @@ function toolDown(e) {
     return true;
   }
   if (!sch) return false;
-  const p = symbolHit(pt);
+  const near = symbolHit(pt),
+    w = !near && wireHit(pt),
+    p = near || (!w && symbolBody(pt)),
+    several = groupSize() && group.has((p || w)?.id);
+  if ((p || w) && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+    toggleGroup(p || w);
+    return true;
+  }
+  if (several) {
+    // Drag everything that is selected.
+    if (p) symbol = p;
+    canvas.setPointerCapture(e.pointerId);
+    drag = { origins: groupOrigins(), wires: sheet.wires, pt, id: e.pointerId };
+    inspect();
+    return true;
+  }
   if (p) {
     pickSymbol(p);
     if (!editableSymbol()) return true;
@@ -1176,8 +1227,8 @@ function toolDown(e) {
     drag = { symbol: p, from: p.xy, pt, id: e.pointerId };
     return true;
   }
-  const w = wireHit(pt);
   if (w) {
+    group = new Set();
     symbol = null;
     wire = w;
     inspect();
@@ -1185,7 +1236,9 @@ function toolDown(e) {
     paint();
     return true;
   }
+  if (e.shiftKey || e.ctrlKey || e.metaKey) return false;
   symbol = wire = null;
+  group = new Set();
   inspect();
   renderList();
   paint();
@@ -1194,6 +1247,13 @@ function toolDown(e) {
 function toolMove(e) {
   if (drag?.copper) {
     dragCopper(e);
+    return true;
+  }
+  if (sch && drag?.origins) {
+    const by = world(e).map((n, i) => n - drag.pt[i]);
+    drag.shift = Math.hypot(...by) * S > 3 ? snapGrid(by) : null;
+    previewShift(drag.shift || [0, 0]);
+    paint();
     return true;
   }
   if (drag?.symbol) {

@@ -302,10 +302,13 @@ pub use placement::{BoardSize, Placement, resize, size_review};
 mod polarity;
 pub use edit::{Route, Via, edit_pcb};
 pub use layout::{
-    Options as LayoutOptions, Populated, Sheet, is_template, populate, populate_design,
+    Options as LayoutOptions, Populated, Sheet, has_parts, is_template, populate, populate_design,
+    shape,
 };
 pub use loads::{Loads, load_review, track_widths, wide_tracks};
 mod outline;
+mod page;
+pub use page::{centre_board, keep_on_sheet, start_centred};
 mod review;
 mod zone;
 pub use review::electrical_review;

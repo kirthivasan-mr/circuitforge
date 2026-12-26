@@ -3,7 +3,7 @@
 ; MCP tasks always target the original Windows user, including all-users installs.
 
 #define AppName "CircuitForge"
-#define AppVersion "0.4.7"
+#define AppVersion "0.4.9"
 #define AppExe "CircuitForge.exe"
 ; Pass /DExeSource=<path> to package a build without replacing the root executable.
 #ifndef ExeSource
@@ -94,9 +94,11 @@ Source: "..\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\WORKSPACE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\TUTORIAL.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\PHASE2.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 ; Samples only: never test stores, locks, editor state or exported copies.
 Source: "..\samples\Blank\*"; DestDir: "{app}\samples\Blank"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
+Source: "..\samples\Examples\*"; DestDir: "{app}\samples\Examples"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
 Source: "..\target\installer-samples\Divider\*"; DestDir: "{app}\samples\Divider"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
 Source: "..\target\installer-samples\Probe\*"; DestDir: "{app}\samples\Probe"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
 Source: "..\target\installer-samples\TinyTapeout\*"; DestDir: "{app}\samples\TinyTapeout"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion

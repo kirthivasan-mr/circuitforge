@@ -107,8 +107,12 @@ const commands = [
   ['Fit to window', 'View', 'F', 'fit', () => !!model && !viewerSession, 'zoom'],
   ['Open component library', 'Edit', 'A', 'library', null, 'place part symbol footprint'],
   ['Route tracks or wires', 'Edit', 'X', 'route', null, 'draw'],
+  ['Reload project from disk', 'Project', '', reloadProject, () => !!model && !following && !busy, 'refresh changed files'],
   ['Undo', 'Edit', 'Ctrl Z', 'undo'],
   ['Redo', 'Edit', 'Ctrl Y', 'redo'],
+  ['Select all components', 'Edit', 'Ctrl A', selectAll, () => !!model && !viewerSession, 'group everything'],
+  ['Copy selected symbols', 'Edit', 'Ctrl C', copyGroup, () => sch && !viewerSession, 'duplicate'],
+  ['Paste symbols', 'Edit', 'Ctrl V', pasteGroup, () => sch && !!clip && !following, 'duplicate'],
   ['Discard changes', 'Edit', '', 'reset', null, 'revert'],
   ['Run design checks', 'Check', '', 'issues', () => !!model, 'drc validate'],
   ['Check schematic (ERC)', 'Check', '', 'erc', null, 'electrical rules'],
@@ -116,6 +120,7 @@ const commands = [
   ['Create layout from schematic', 'Board', '', 'generate'],
   ['Fabrication profile…', 'Board', '', 'fabRules', null, 'rules minimums'],
   ['Export manufacturing ZIP', 'Board', '', 'manufacture', null, 'gerber drill bom fabrication'],
+  ['Start the 5-minute tutorial', 'Help', '', () => startTutorial(), () => !$('open').disabled, 'learn first board guide help'],
   ['How CircuitForge works', 'Help', '', () => showWelcome(), null, 'introduction tour welcome mcp onboarding'],
 ].map(([title, group, keys, run, when, words = '']) => {
   const button = typeof run === 'string' && $(run);

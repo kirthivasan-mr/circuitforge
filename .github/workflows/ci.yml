@@ -37,5 +37,5 @@ jobs:
       - run: cargo test --release --locked --workspace
       - name: Check the editor scripts
         run: |
-          cat ui/app.js ui/studio.js ui/text.js ui/copper.js ui/chat.js ui/welcome.js > app.js
+          cat ui/app.js ui/studio.js ui/text.js ui/copper.js ui/group.js ui/steps.js ui/import.js ui/tutorial.js ui/chat.js ui/welcome.js > app.js
           node --check app.js

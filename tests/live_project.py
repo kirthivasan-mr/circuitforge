@@ -185,8 +185,8 @@ try:
             dict(
                 reference=f"C{i + 1}",
                 rotation=0,
-                x_nm=(35 + 20 * i) * 1000000,
-                y_nm=(25 + 20 * i) * 1000000,
+                x_nm=(85 + 20 * i) * 1000000,
+                y_nm=(75 + 20 * i) * 1000000,
             )
             for i in range(2)
         ]

@@ -34,6 +34,8 @@ pub enum Ask {
     Folder(String),
     /// Where to save a ZIP with this name.
     Save(String),
+    /// A downloaded part file: symbol, footprint or model.
+    Part(String),
 }
 
 /// Show the dialog and wait for it. None when the user cancels.
@@ -71,6 +73,31 @@ unsafe fn show(what: &Ask) -> Result<Option<String>> {
                 if let Some(home) = crate::active::documents().ok().and_then(|p| folder(&p)) {
                     d.SetDefaultFolder(&home)?;
                 }
+            }
+            Ask::Part(kind) => {
+                d.SetClientGuid(&GUID::from_u128(memory + 4))?;
+                let (title, name, spec) = match kind.as_str() {
+                    "symbol" => (
+                        w!("Choose the symbol file"),
+                        w!("KiCad symbols"),
+                        w!("*.kicad_sym;*.lib"),
+                    ),
+                    "footprint" => (
+                        w!("Choose the footprint file"),
+                        w!("KiCad footprints"),
+                        w!("*.kicad_mod"),
+                    ),
+                    _ => (
+                        w!("Choose the 3D model"),
+                        w!("3D models"),
+                        w!("*.step;*.stp;*.wrl"),
+                    ),
+                };
+                d.SetTitle(title)?;
+                d.SetFileTypes(&[COMDLG_FILTERSPEC {
+                    pszName: name,
+                    pszSpec: spec,
+                }])?;
             }
             Ask::Folder(start) => {
                 d.SetClientGuid(&GUID::from_u128(memory + 2))?;

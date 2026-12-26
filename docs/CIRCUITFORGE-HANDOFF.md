@@ -14,11 +14,27 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## Limits found in use | 26 December 2026
+
+[FIX-LIMITS.md](FIX-LIMITS.md) has the state of each item. Packaged as 0.4.9: root exe, both ZIPs and `CircuitForge-Setup-0.4.9.exe`.
+
+- **Placement.** `layout::extend` adds missing parts to a board through `sync::merge`. `placement::Plan` has `fixed` (rooms of saved parts), `loops` (odd outlines) and `left_out`. Parts keep 0.5 mm (`EDGE_GAP`) from the edge. Edge connectors sit on the circle.
+- **Outline.** A stated size is kept as `circuitforge_outline` in the `.kicad_pro`. Another shape or size gives the finding `outline_changed`, which `accept` allows.
+- **Sheet.** `core/src/board/page.rs` keeps schematics inside their frame (`keep_on_sheet`) and boards in the middle (`start_centred`, `centre_board`). New boards start at 60 mm. `samples/Blank` still starts at 10 mm, and `is_template` knows both. ERC findings hold positions, so only a sheet that was empty is moved.
+- **Saving.** `validation.can_save` decides whether a commit is accepted, `validation.allowed` still means no new errors. A ticket keeps `validation.state` with the error counts, and `Project::saved_state` reads it back for the last save. `manufacture` runs its own full checks and does not rely on either.
+- **File changes.** `Project::state` returns the revision of all files and a digest of the design files. The editor asks every two seconds (`syncDisk`). If only other files changed it takes over the revision, otherwise it reloads or asks. Autosaved drafts compare the design digest. The 3D export takes no project lock.
+- **Editor.** `ui/group.js` has selection and group edits, `ui/import.js` the part import, `ui/steps.js` the agent steps and `ui/tutorial.js` the tutorial. All scripts join into one file, in the order of the list in `src/workspace.rs`. The CI script check has the same list.
+- **Part import.** `src/project/import.rs` prepares the files beside the project, then moves them in and adds the table rows. A failed step takes the earlier ones back.
+- **Agent steps.** `ui/steps.js` works them out from the feed alone. Feed events carry a `session` ID, which tells a new agent run from the old one. While a board check runs, the feed does not say whether it is placement or routing, so the strip shows the likely one until the result arrives.
+- **Examples.** `tests/build_examples.py` rebuilds `samples/Examples` through the MCP tools. A workspace started with `--serve` ends after five minutes without a request, so scripts must keep asking. The setup and both ZIPs include the examples and the tutorial.
+- **Open.** Net labels do not move with a group. If the user has unsaved edits from the moment a project opens and its feed is over 256 KB, the badge and the steps miss the newest events. The file dialogs behind **Browse** have no automatic test.
+- KiCad checks slow down a lot when several tests run together. Wait for them with `editor_wait.until`. If a test times out, run it alone before you look for a fault.
+
 ## Project libraries and round boards | 26 December 2026
 
 - `src/project/catalog.rs` reads the project's `sym-lib-table` and `fp-lib-table`. Only entries with a `${KIPRJMOD}/` path inside the project are used, and they come before installed libraries. `definitions` and `footprint` take the project folder.
 - `BoardSize.diameter_nm` writes one `gr_circle`. `Plan.round` keeps automatic placement inside it. A stated position only needs the middle of each courtyard side on the board, because mounting hole courtyards are round.
-- Open: a footprint with a PCB Edge marker still aligns with the square around the circle.
+- A footprint with a PCB Edge marker aligned with the square around the circle. Fixed since, see above.
 - `tests/round_custom.py` covers both, from a custom symbol to a routed round board. The router tests overflow in debug builds, so run the Rust tests with `--release`.
 - Packaged as 0.4.7: root exe, both ZIPs and `CircuitForge-Setup-0.4.7.exe`.
 

@@ -206,7 +206,7 @@ try:
     v = alone["validation"]
     assert not v["allowed"] and v["zones"]["zones"][0]["fill"]["unconnected"] == 1, v
     assert v["zones"]["blocked"]
-    assert "rejected" in tool("cf_transaction", action="commit",transaction=alone["transaction"],digest=alone["digest"])["error"]
+    assert v["can_save"] and alone["errors"], alone
     intentional = draft(routes=track,zones=[zone(gnd,box(85,15,105,30),islands="keep")],**args)
     assert "island removal" in intentional["error"]
     assert len(v["zones"]["warnings"][0]["regions"][0]["xy_mm"])==2

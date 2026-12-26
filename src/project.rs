@@ -3,7 +3,9 @@ use circuitforge_core::{board, policy};
 pub(crate) mod archive;
 mod autoroute;
 mod catalog;
+pub mod examples;
 mod feed;
+mod import;
 mod kicad;
 pub use feed::{reasons, summarize};
 pub use kicad::{begin, cancel, cli, progress};
@@ -62,6 +64,12 @@ pub struct Draft {
     pub layout: Option<String>,
     #[serde(default)]
     pub placements: Vec<board::Placement>,
+    /// References a layout leaves for later, as cf_layout listed them.
+    #[serde(default)]
+    pub not_placed: std::collections::BTreeSet<String>,
+    /// Changes the user agreed to, such as another board outline.
+    #[serde(default)]
+    pub accept: Vec<String>,
     pub revision: String,
     pub moves: Vec<Move>,
     pub routes: Vec<board::Route>,
@@ -73,6 +81,45 @@ pub struct Draft {
     /// Set by `amend`: the placements may differ from the earlier layout.
     #[serde(skip)]
     pub layout_again: bool,
+}
+/// The files on disk are not the ones the caller read. The editor reloads on this
+/// text (ui/app.js) and agents are told to inspect again (src/api.rs).
+pub const CHANGED: &str = "The project files changed since they were last read. Read the project again and repeat this step";
+/// Where a project keeps the board outline that was asked for.
+const OUTLINE: &str = "circuitforge_outline";
+/// The kind of finding for another outline, and what `accept` calls it.
+const OUTLINE_CHANGED: &str = "outline_changed";
+const NOT_SAVED: &str = "This draft changes the board outline the user asked for, so it is not saved. Ask the user first";
+/// Drafts with errors are saved too. Records of older versions only say `allowed`.
+fn savable(check: &Value) -> bool {
+    check["can_save"]
+        .as_bool()
+        .unwrap_or(check["allowed"] == true)
+}
+/// The state after a save in words, such as "5 errors and 12 open connections".
+pub fn left_open(state: &Value) -> Option<String> {
+    let n = |k: &str| state[k].as_u64().unwrap_or(0);
+    let count = |n: u64, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{n} {one}s")),
+    };
+    let parts: Vec<_> = [
+        count(n("drc_errors") + n("erc_errors"), "error"),
+        count(n("unrouted"), "open connection"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(" and "))
+}
+fn outline_name(round: bool, [w, h]: [i64; 2]) -> String {
+    let mm = |v: i64| (v as f64 / 1e6).to_string();
+    if round {
+        format!("a round board of {} mm", mm(w))
+    } else {
+        format!("a board of {} x {} mm", mm(w), mm(h))
+    }
 }
 fn uuid() -> Result<String> {
     let mut bytes = [0; 16];
@@ -144,6 +191,23 @@ fn known_digest(path: &Path, meta: &fs::Metadata, new: Option<String>) -> Option
     }
     let (len, time, digest) = known.get(path)?;
     (*len == meta.len() && *time == changed).then(|| digest.clone())
+}
+/// Digest of the files the editor shows. Libraries and other files can change
+/// without touching what the user sees or edits.
+fn design_digest(root: &Path) -> Result<String> {
+    let mut files = vec![];
+    for e in fs::read_dir(root)? {
+        let e = e?;
+        let name = e.file_name().to_string_lossy().into_owned();
+        let shown = ["kicad_pcb", "kicad_sch", "kicad_pro", "kicad_dru"]
+            .iter()
+            .any(|x| name.ends_with(&format!(".{x}")));
+        if shown && e.file_type()?.is_file() {
+            files.push((name, hash(fs::read(e.path())?)));
+        }
+    }
+    files.sort();
+    Ok(hash(serde_json::to_vec(&files)?))
 }
 fn tree(p: &Path, to: Option<&Path>) -> Result<String> {
     walk(p, to, &mut vec![])
@@ -438,7 +502,7 @@ impl Project {
             v["skipped"] = json!(skipped);
         }
         v["rules"] = json!({"fab_profile":self.settings()?["circuitforge_fab_profile"],"custom":fs::read_to_string(p.with_extension("kicad_dru")).ok(),"design":self.settings()?["board"]["design_settings"]["rules"],"net_settings":self.settings()?["net_settings"]});
-        ensure!(tree(&self.root, None)? == rev, "source changed");
+        ensure!(tree(&self.root, None)? == rev, CHANGED);
         Ok(v)
     }
     fn settings(&self) -> Result<Value> {
@@ -529,7 +593,7 @@ impl Project {
         for d in v["defs"].as_array_mut().unwrap() {
             d.as_object_mut().unwrap().remove("art");
         }
-        ensure!(tree(&self.root, None)? == rev, "changed during read");
+        ensure!(tree(&self.root, None)? == rev, CHANGED);
         v["file"] = json!(file);
         v["root"] = json!(file == root);
         v["revision"] = json!(rev);
@@ -553,6 +617,7 @@ impl Project {
             "version": 1,
             "board": self.name,
             "revision": revision,
+            "design": design_digest(&self.root)?,
             "saved_ms": std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_millis() as u64,
@@ -584,7 +649,10 @@ impl Project {
         );
         let current = tree(&self.root, None)?;
         v["current"] = json!(current);
-        v["stale"] = json!(v["revision"] != current.as_str());
+        // Another file in the folder, such as a new library, does not matter here.
+        v["stale"] = json!(
+            v["revision"] != current.as_str() && v["design"] != design_digest(&self.root)?.as_str()
+        );
         v["found"] = json!(true);
         Ok(v)
     }
@@ -598,7 +666,7 @@ impl Project {
     pub fn board(&self) -> Result<Value> {
         let rev = tree(&self.root, None)?;
         let mut v = board::pads(&fs::read_to_string(self.root.join(&self.name))?)?;
-        ensure!(tree(&self.root, None)? == rev, "changed during read");
+        ensure!(tree(&self.root, None)? == rev, CHANGED);
         v["revision"] = json!(rev);
         Ok(v)
     }
@@ -707,8 +775,15 @@ impl Project {
     pub fn path(&self) -> PathBuf {
         self.root.join(&self.name)
     }
+    /// What is on disk now, to notice files changed by an agent, KiCad or the user.
+    pub fn state(&self) -> Result<Value> {
+        Ok(json!({"revision":tree(&self.root, None)?,"design":design_digest(&self.root)?}))
+    }
     pub fn scene(&self) -> Result<Value> {
+        let design = design_digest(&self.root)?;
         let mut model = self.inspect()?;
+        model["design"] = json!(design);
+        model["saved_state"] = self.saved_state();
         let data = fs::read_to_string(self.root.join(&self.name))?;
         let root = Path::new(&self.name).with_extension("kicad_sch");
         model["library"] = json!(board::schematic::library()?);
@@ -721,10 +796,7 @@ impl Project {
             sheet["contents"] =
                 board::schematic::scene(&fs::read_to_string(self.root.join(name))?)?;
         }
-        ensure!(
-            tree(&self.root, None)? == model["revision"],
-            "changed during load"
-        );
+        ensure!(tree(&self.root, None)? == model["revision"], CHANGED);
         model["scene"] = board::scene(&data)?;
         model["path"] = json!(self.root.join(&self.name));
         Ok(model)
@@ -742,7 +814,7 @@ impl Project {
         fs::create_dir(&base)?;
         ensure!(
             tree(&self.root, Some(&base))? == rev && tree(&base, None)? == rev,
-            "stale revision"
+            CHANGED
         );
         let file = base.join(&self.name).with_extension("kicad_sch");
         ensure!(file.is_file(), "No matching root schematic in this project");
@@ -810,7 +882,7 @@ impl Project {
         };
         ensure!(
             tree(&base, None)? == rev && tree(&self.root, None)? == rev,
-            "project changed during analysis"
+            CHANGED
         );
         result["revision"] = json!(rev);
         Ok(result)
@@ -823,7 +895,7 @@ impl Project {
         fs::create_dir(&base)?;
         ensure!(
             tree(&self.root, Some(&base))? == revision && tree(&base, None)? == revision,
-            "stale revision"
+            CHANGED
         );
         let report = kicad::check_stored(
             &self.store,
@@ -833,7 +905,7 @@ impl Project {
         )?;
         ensure!(
             tree(&base, None)? == revision && tree(&self.root, None)? == revision,
-            "project changed during validation"
+            CHANGED
         );
         let mut validation = policy::compare(&report, &report)?;
         let file = base.join(&self.name);
@@ -856,17 +928,13 @@ impl Project {
         let loads = self.loads();
         quality::review_loads(&text, &mut validation, &loads)?;
         quality::review_widths(&text, &mut validation, &loads)?;
-        ensure!(
-            tree(&self.root, None)? == revision,
-            "project changed during review"
-        );
+        ensure!(tree(&self.root, None)? == revision, CHANGED);
         Ok(json!({"revision":revision,"validation":validation}))
     }
     fn populate(
         &self,
         base: &Path,
         placements: &[board::Placement],
-        donor: bool,
         options: &board::LayoutOptions,
     ) -> Result<board::Populated> {
         let board_path = base.join(&self.name);
@@ -877,33 +945,12 @@ impl Project {
             &out,
             &["sch", "export", "netlist", "--format", "kicadsexpr"],
         )?;
-        let sheets = sheets(&file)?;
-        // Added parts of a large design only need room until they are placed.
-        let wide = board::LayoutOptions {
-            area: Some([500_000_000; 2]),
-            round: false,
-            spread: false,
-        };
         board::populate_design(
-            &if donor {
-                include_str!("../core/src/board/legacy_blank.kicad_pcb").into()
-            } else {
-                fs::read_to_string(board_path)?
-            },
-            &sheets,
+            &fs::read_to_string(board_path)?,
+            &sheets(&file)?,
             &fs::read_to_string(out)?,
             placements,
-            if donor
-                && sheets
-                    .iter()
-                    .map(|s| s.text.matches("(lib_id ").count())
-                    .sum::<usize>()
-                    > 40
-            {
-                &wide
-            } else {
-                options
-            },
+            options,
             |id| footprint(base, id),
             layout_id,
         )
@@ -920,16 +967,27 @@ impl Project {
         let t = tempfile::tempdir_in(&self.store)?;
         let base = t.path().join("base");
         fs::create_dir(&base)?;
-        ensure!(tree(&self.root, Some(&base))? == rev, "stale revision");
-        let blank = board::is_template(&fs::read_to_string(base.join(&self.name))?)?;
+        ensure!(tree(&self.root, Some(&base))? == rev, CHANGED);
+        let saved = fs::read_to_string(base.join(&self.name))?;
+        let blank = board::is_template(&saved)?;
+        if !blank && let (Some(area), Some((round, size))) = (options.area, board::shape(&saved)?) {
+            ensure!(
+                options.round == round && area == size,
+                "the saved outline is {}, and this asks for {}. Leave out board to place the parts on the saved outline. To change it, ask the user first, then send cf_draft with that board and accept:[\"{OUTLINE_CHANGED}\"]",
+                outline_name(round, size),
+                outline_name(options.round, area)
+            );
+        }
         let board::Populated {
             text,
             edges,
             placements: spread,
-        } = self.populate(&base, placements, false, options)?;
+            not_placed,
+            changes,
+        } = self.populate(&base, placements, options)?;
         ensure!(
             tree(&base, None)? == rev && tree(&self.root, None)? == rev,
-            "source changed"
+            CHANGED
         );
         let fitted = if blank {
             let side = |i: usize| options.area.filter(|_| !options.round).map(|a| a[i]);
@@ -947,6 +1005,12 @@ impl Project {
         data["scene"] = board::scene(&fitted)?;
         data["pads"] = board::pads(&text)?;
         data["edges"] = json!(edges);
+        if let Some(changes) = changes {
+            data["pcb_diff"] = changes;
+        }
+        if !not_placed.is_empty() {
+            data["not_placed"] = json!(not_placed);
+        }
         if let Some(poses) = spread {
             data["placements"] = json!(poses);
         }
@@ -966,6 +1030,8 @@ impl Project {
             sync_pcb: false,
             layout: None,
             placements: vec![],
+            not_placed: Default::default(),
+            accept: vec![],
             revision,
             moves,
             routes: vec![],
@@ -990,6 +1056,8 @@ impl Project {
             sync_pcb,
             layout,
             placements,
+            not_placed,
+            accept,
             revision,
             moves,
             mut routes,
@@ -1003,6 +1071,9 @@ impl Project {
             "placements require layout"
         );
         let placements = placements.as_slice();
+        if let Some(other) = accept.iter().find(|a| *a != OUTLINE_CHANGED) {
+            anyhow::bail!("accept has an unknown entry {other}. Use {OUTLINE_CHANGED}");
+        }
         ensure!(
             !sync_pcb
                 || (board.is_none()
@@ -1063,39 +1134,45 @@ impl Project {
         let candidate = dir.join("candidate");
         fs::create_dir(&base)?;
         fs::create_dir(&candidate)?;
-        ensure!(tree(&self.root, Some(&base))? == revision, "stale revision");
-        ensure!(tree(&base, Some(&candidate))? == revision, "copy mismatch");
+        ensure!(tree(&self.root, Some(&base))? == revision, CHANGED);
+        ensure!(tree(&base, Some(&candidate))? == revision, CHANGED);
         let p = candidate.join(&self.name);
+        let saved = fs::read_to_string(&p)?;
         let mut edges = vec![];
+        let mut left_out = vec![];
+        let mut diff = Value::Null;
         // The blank template's outline is fitted to the parts. A board with an
         // outline of its own keeps it.
         let mut fit = board.is_some();
         let src = if let Some(digest) = &layout {
             ensure!(
                 sheets.is_empty(),
-                "Export and reopen the schematic before generating the PCB"
+                "Save the schematic change first, then place the parts in a second draft"
             );
-            fit |= board::is_template(&fs::read_to_string(&p)?)?;
+            fit |= board::is_template(&saved)?;
             let size = board.as_ref().and_then(board::BoardSize::area);
             let options = board::LayoutOptions {
                 area: size,
                 round: board.as_ref().is_some_and(|b| b.diameter_nm.is_some()),
-                spread: false,
+                not_placed,
+                ..Default::default()
             };
-            let made = self.populate(&base, placements, false, &options)?;
+            let made = self.populate(&base, placements, &options)?;
             let text = made.text;
             edges = made.edges;
+            left_out = made.not_placed;
+            diff = made.changes.unwrap_or_default();
             ensure!(
                 layout_again || hash(&text) == *digest,
-                "starter layout changed: the placements differ from the cf_layout call with this digest. Send the same placements, or run cf_layout with the new ones and use its digest"
+                "starter layout changed: it differs from the cf_layout call with this digest. Send the same placements and not_placed list, or run cf_layout again and use its digest"
             );
             text
         } else {
-            fs::read_to_string(&p)?
+            saved.clone()
         };
         let placed_by_cf = layout.is_some() || sync_pcb || board::has_layout_ids(&src, layout_id)?;
         let profile = fab_profile.as_deref().map(quality::profile).transpose()?;
-        let settings = quality::configure(
+        let mut settings = quality::configure(
             &p.with_extension("kicad_pro"),
             profile.as_ref(),
             placed_by_cf,
@@ -1141,6 +1218,44 @@ impl Project {
                 &edges,
                 uuid,
             )?;
+            placed = board::centre_board(&saved, &placed)?;
+        }
+        // The outline somebody asked for stays until the user agrees to another one.
+        // A circle is never fitted to the parts, so it was always asked for.
+        let mut other_outline = None;
+        if let Some(size) = &board {
+            let was = if board::is_template(&saved)? {
+                None
+            } else {
+                board::shape(&saved)?
+            };
+            let now = board::shape(&placed)?;
+            let kept = !settings[OUTLINE].is_null() || was.is_some_and(|(round, _)| round);
+            if let (Some(was), Some(now)) = (was, now)
+                && kept
+                && was != now
+                && !accept.iter().any(|a| a == OUTLINE_CHANGED)
+            {
+                other_outline = Some(json!({
+                    "type":OUTLINE_CHANGED,"severity":"error","items":[],
+                    "description":format!(
+                        "The board outline was set to {}. This draft changes it to {}. Ask the user before changing it",
+                        outline_name(was.0, was.1),
+                        outline_name(now.0, now.1)
+                    )
+                }));
+            }
+            if let (Some((round, [w, h])), true) = (now, size.area().is_some()) {
+                settings[OUTLINE] = if round {
+                    json!({"diameter_nm":w})
+                } else {
+                    json!({"width_nm":w,"height_nm":h})
+                };
+                fs::write(
+                    p.with_extension("kicad_pro"),
+                    serde_json::to_vec_pretty(&settings)?,
+                )?;
+            }
         }
         let inset = (settings["board"]["design_settings"]["rules"]["min_copper_edge_clearance"]
             .as_f64()
@@ -1174,10 +1289,11 @@ impl Project {
                 .any(|x| x["id"] == m.id && x["xy_nm"] == json!([m.x_nm, m.y_nm]))),
             "pose verification failed"
         );
-        fs::write(p, &updated)?;
+        fs::write(&p, &updated)?;
         let sch = Path::new(&self.name).with_extension("kicad_sch");
         let mut changed = std::collections::HashSet::new();
         let mut crowded = vec![];
+        let mut pages = vec![];
         let hierarchy = if sheets.is_empty() {
             (String::new(), json!([]))
         } else {
@@ -1229,6 +1345,16 @@ impl Project {
             let new: std::collections::HashSet<String> =
                 op.symbols.iter().map(|s| s.reference.clone()).collect();
             crowded.extend(board::schematic::crowded(&edited, &new)?);
+            // A sheet that was still empty may move as a whole.
+            let was = board::schematic::scene(&text)?;
+            let fresh = ["symbols", "wires", "annotations"]
+                .iter()
+                .all(|k| was[*k].as_array().is_none_or(Vec::is_empty));
+            let (edited, mut report) = board::keep_on_sheet(&edited, fresh)?;
+            if report.is_object() {
+                report["file"] = json!(op.file);
+                pages.push(report);
+            }
             fs::write(path, edited)?;
         }
         let new: std::collections::HashSet<&str> = sheets
@@ -1240,18 +1366,22 @@ impl Project {
         if !new.is_empty() {
             unique_references(&candidate.join(&sch), &new)?;
         }
-        let mut diff = Value::Null;
         if sync_pcb {
-            let donor = self
-                .populate(&candidate, &[], true, &Default::default())?
-                .text;
-            let removed = sheets
-                .iter()
-                .flat_map(|s| s.remove.iter().cloned())
-                .collect();
-            let (merged, changes) = board::synchronize(&updated, &donor, &removed)?;
-            diff = changes;
-            fs::write(candidate.join(&self.name), merged)?;
+            ensure!(
+                board::has_parts(&updated)?,
+                "this board has no parts yet. Use cf_layout to place them"
+            );
+            let options = board::LayoutOptions {
+                remove: sheets
+                    .iter()
+                    .flat_map(|s| s.remove.iter().cloned())
+                    .collect(),
+                ..Default::default()
+            };
+            let made = self.populate(&candidate, &[], &options)?;
+            diff = made.changes.unwrap_or_default();
+            left_out = made.not_placed;
+            fs::write(&p, made.text)?;
         }
         let copper = board.is_some()
             || fab_profile.is_some()
@@ -1278,8 +1408,18 @@ impl Project {
         ensure!(digest != revision, "empty draft");
         let mut check = self.check(dir, sync_pcb, placed_by_cf)?;
         // A new placement can be saved first and routed afterwards.
-        if layout.is_some() && autoroute.is_none() {
+        // Beside saved parts only the connections of the new ones may be open.
+        if layout.is_some() && diff.is_null() && autoroute.is_none() {
             policy::allow_unrouted(&mut check);
+        } else if !diff.is_null() && autoroute.is_none() {
+            let added: Vec<&str> = diff
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|d| d["action"] == "add")
+                .filter_map(|d| d["reference"].as_str())
+                .collect();
+            policy::allow_new_parts(&mut check, &added);
         }
         let checked_text = fs::read_to_string(candidate.join(&self.name))?;
         quality::review(
@@ -1293,6 +1433,15 @@ impl Project {
             &model,
             refilled,
         )?;
+        // Errors never keep work from being saved. Only the user can give up an
+        // outline they asked for.
+        let can_save = other_outline.is_none();
+        if let Some(finding) = other_outline {
+            check["allowed"] = json!(false);
+            if let Some(list) = check["blocking_findings"].as_array_mut() {
+                list.push(finding);
+            }
+        }
         let loads = self.loads();
         if !loads.is_empty() {
             quality::review_loads(&checked_text, &mut check, &loads)?;
@@ -1309,8 +1458,11 @@ impl Project {
                 check["allowed"] = json!(false);
             }
         }
-        if sync_pcb {
+        if !diff.is_null() {
             check["pcb_diff"] = diff;
+        }
+        if !left_out.is_empty() {
+            check["not_placed"] = json!(left_out);
         }
 
         if !routes.is_empty() {
@@ -1382,19 +1534,24 @@ impl Project {
             check["allowed"] = json!(check["allowed"] == true && erc["allowed"] == true);
             check["erc"] = erc;
             check["polarity"] = json!(polarity(&candidate.join(&sch))?);
+            if !pages.is_empty() {
+                check["sheets_fitted"] = json!(pages);
+            }
             if !crowded.is_empty() {
                 check["crowded_symbols"] = json!(crowded);
             }
         }
+        check["can_save"] = json!(can_save);
+        check["state"] = self.state_of(&check, &candidate)?;
         let id = moves.first().map(|x| &x.id);
         let xy = moves.first().map(|x| [x.x_nm, x.y_nm]);
         ensure!(
             tree(&base, None)? == revision
                 && tree(&self.root, None)? == revision
                 && tree(&candidate, None)? == digest,
-            "project changed during validation"
+            CHANGED
         );
-        let ticket = json!({"outline":board,"fab_profile":fab_profile,"autoroute":autoroute,"routed_vias":routed_vias,"sync_pcb":sync_pcb,"layout":layout,"placements":placements,"moves":moves,"sheets":sheets,"routes":routes,"copper":copper_edit,"zones":zones,"attempt":dir.file_name().unwrap().to_str(),"project":self.root,"board":self.name,"revision":revision,"digest":digest,"id":id,"xy_nm":xy,"validation":check});
+        let ticket = json!({"outline":board,"accept":accept,"not_placed":left_out,"fab_profile":fab_profile,"autoroute":autoroute,"routed_vias":routed_vias,"sync_pcb":sync_pcb,"layout":layout,"placements":placements,"moves":moves,"sheets":sheets,"routes":routes,"copper":copper_edit,"zones":zones,"attempt":dir.file_name().unwrap().to_str(),"project":self.root,"board":self.name,"revision":revision,"digest":digest,"id":id,"xy_nm":xy,"validation":check});
         let bytes = serde_json::to_vec(&ticket)?;
         let tx = hash(&bytes);
         fs::write(dir.join("ticket.json"), bytes)?;
@@ -1405,6 +1562,38 @@ impl Project {
             json!({"transaction":tx,"digest":digest,"validation":check,"id":id,"xy_nm":xy,"published":false}),
         )
     }
+    /// The errors and open connections that a saved draft leaves in the project.
+    /// Without sheet edits no ERC ran, so its count comes from the last save.
+    fn state_of(&self, check: &Value, candidate: &Path) -> Result<Value> {
+        let judged = check["blocking_findings"].as_array().map_or(0, |l| {
+            l.iter()
+                .filter(|f| f["severity"] != "error" && f["type"] != OUTLINE_CHANGED)
+                .count()
+        });
+        let erc = match &check["erc"]["errors"] {
+            Value::Null => self.saved_state()["erc_errors"].clone(),
+            n => n.clone(),
+        };
+        Ok(json!({
+            "drc_errors":check["errors"].as_u64().unwrap_or(0) + judged as u64,
+            "erc_errors":erc,"unrouted":check["unrouted"],"design":design_digest(candidate)?
+        }))
+    }
+    /// What the last checked save left open. Null when the design was changed since,
+    /// or was never saved here.
+    pub fn saved_state(&self) -> Value {
+        let read = || -> Option<Value> {
+            let head = fs::read_to_string(self.store.join("head")).ok()?;
+            let known = head.len() == 64 && head.bytes().all(|b| b.is_ascii_hexdigit());
+            let bytes =
+                fs::read(self.store.join(known.then_some(&head)?).join("ticket.json")).ok()?;
+            let ticket: Value = serde_json::from_slice(&bytes).ok()?;
+            let state = ticket["validation"]["state"].clone();
+            (hash(&bytes) == head && state["design"] == design_digest(&self.root).ok()?)
+                .then_some(state)
+        };
+        read().unwrap_or(Value::Null)
+    }
     /// What an earlier draft of this project asked for, to correct and send again.
     pub fn draft_input(&self, tx: &str) -> Result<Value> {
         ensure!(
@@ -1413,11 +1602,14 @@ impl Project {
         );
         let bytes = fs::read(self.store.join(tx).join("ticket.json"))
             .context("unknown draft. It may belong to another project")?;
-        ensure!(hash(&bytes) == tx, "ticket modified");
+        ensure!(
+            hash(&bytes) == tx,
+            "The record of this draft was changed on disk. Run the checks again"
+        );
         let mut t: Value = serde_json::from_slice(&bytes)?;
         ensure!(
             t["project"] == json!(self.root) && t["board"] == self.name,
-            "different project"
+            "This draft belongs to another project"
         );
         let mut out = json!({});
         for (from, to) in [
@@ -1428,6 +1620,8 @@ impl Project {
             ("sync_pcb", "sync_pcb"),
             ("layout", "layout"),
             ("placements", "placements"),
+            ("not_placed", "not_placed"),
+            ("accept", "accept"),
             ("moves", "moves"),
             ("sheets", "sheets"),
             ("routes", "routes"),
@@ -1476,11 +1670,14 @@ impl Project {
         );
         let dir = self.store.join(tx);
         let bytes = fs::read(dir.join("ticket.json"))?;
-        ensure!(hash(&bytes) == tx, "ticket modified");
+        ensure!(
+            hash(&bytes) == tx,
+            "The record of this draft was changed on disk. Run the checks again"
+        );
         let ticket: Value = serde_json::from_slice(&bytes)?;
         ensure!(
             ticket["project"] == json!(self.root) && ticket["board"] == self.name,
-            "different project"
+            "This draft belongs to another project"
         );
         let undo = action == "undo";
         if self.is_live() {
@@ -1506,7 +1703,7 @@ impl Project {
                     !aborted.exists()
                         && tree(&dir.join("candidate"), None)? == ticket["digest"]
                         && tree(&self.root, None)? == ticket["revision"],
-                    "expired or modified preview"
+                    "This draft is out of date. Run the checks again"
                 );
             }
             return Ok(
@@ -1514,19 +1711,16 @@ impl Project {
             );
         }
         if action == "abort" {
-            ensure!(!target.exists(), "already published");
+            ensure!(!target.exists(), "This draft is already saved");
             fs::write(aborted, b"aborted")?;
             return Ok(json!({"aborted":true}));
         }
         ensure!(action == "commit" || undo, "unknown action");
         ensure!(
             !aborted.exists() && ticket["digest"] == digest,
-            "aborted or incorrect digest"
+            "This draft was dropped or replaced. Run the checks again"
         );
-        ensure!(
-            ticket["validation"]["allowed"] == true,
-            "validation rejected"
-        );
+        ensure!(savable(&ticket["validation"]), NOT_SAVED);
         let expected = if undo {
             &ticket["revision"]
         } else {
@@ -1535,35 +1729,38 @@ impl Project {
         let mark = dir.join(action);
         let receipt = json!({"parent":self.root,"transaction":tx,"digest":expected});
         if undo {
-            ensure!(dir.join("commit").exists(), "no commit")
+            ensure!(
+                dir.join("commit").exists(),
+                "This draft was never saved, so there is nothing to undo"
+            )
         }
         if target.try_exists()? {
             ensure!(
                 (mark.exists() || dir.join(format!("{action}.intent")).exists())
                     && tree(&target, None)? == *expected,
-                "output conflict"
+                "Another folder with the same name is in the way. Nothing was replaced"
             );
             if !mark.exists() {
                 fs::write(mark, tx)?;
             }
             return Ok(json!({"output":target,"receipt":receipt,"replayed":true}));
         }
-        ensure!(
-            tree(&self.root, None)? == ticket["revision"],
-            "stale revision"
-        );
+        ensure!(tree(&self.root, None)? == ticket["revision"], CHANGED);
         let temp = tempfile::tempdir_in(&self.store)?;
         let src = dir.join(if undo { "base" } else { "candidate" });
         ensure!(
             tree(&src, Some(temp.path()))? == *expected,
-            "staged project changed"
+            "The checked draft was changed on disk. Run the checks again"
         );
         ensure!(
             tree(temp.path(), None)? == *expected && tree(&self.root, None)? == ticket["revision"],
-            "stale input or export"
+            CHANGED
         );
         fs::write(dir.join(format!("{action}.intent")), tx)?;
-        ensure!(!target.try_exists()?, "destination exists");
+        ensure!(
+            !target.try_exists()?,
+            "Another folder with the same name is in the way. Nothing was replaced"
+        );
         #[cfg(target_os = "linux")]
         rustix::fs::renameat_with(
             rustix::fs::CWD,
@@ -1579,7 +1776,7 @@ impl Project {
         fs::rename(temp.path(), &target)?;
         ensure!(
             tree(&target, None)? == *expected,
-            "output verification failed"
+            "The saved files could not be confirmed. Close other programs that use this project and try again"
         );
         fs::write(mark, tx)?;
         Ok(json!({"output":target,"receipt":receipt,"published":true,"restored_checkpoint":undo}))
@@ -1708,7 +1905,11 @@ mod draft_tests {
             (json!(true), json!(false))
         );
         assert_eq!(v["draft"]["labels"][0], "Set R1");
+        // A file the editor does not show, such as a new library, does not matter.
         fs::write(root.join("notes.txt"), "changed")?;
+        assert_ne!(tree(&p.root, None)?, rev);
+        assert_eq!(p.load_draft()?["stale"], false);
+        fs::write(root.join("Divider.kicad_dru"), "(version 1)")?;
         assert_eq!(p.load_draft()?["stale"], true);
         p.discard_draft()?;
         p.discard_draft()?;

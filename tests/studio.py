@@ -124,7 +124,7 @@ try:
                 flush=True,
             )
             assert page.evaluate("preview?.validation.allowed") == allowed
-            assert page.locator("#save").is_enabled() == allowed
+            assert page.locator("#save").is_enabled()
 
         wait()
         click("schematic")

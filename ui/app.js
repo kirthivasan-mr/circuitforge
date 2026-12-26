@@ -82,6 +82,7 @@ let electrical = null,
   preview = null,
   busy = false,
   tab = 'activity',
+  hover = null, // Where the pointer is on the board or sheet, in mm.
   drag = null;
 let W = 0,
   H = 0,
@@ -102,7 +103,10 @@ function say(msg) {
   $('hint').textContent = msg;
   notice = setTimeout(() => ($('hint').textContent = ''), 6000);
 }
+const FILES_CHANGED = /project files changed/i;
 function fail(e) {
+  // Reloads, or offers to when there are unsaved edits.
+  if (FILES_CHANGED.test(e.message)) syncDisk().catch(() => {});
   say(e.message);
   log(e.message, 'bad');
   $('result').textContent = e.message;
@@ -175,7 +179,7 @@ function events() {
         ' · gap ' + r.min_clearance + ' · drill ' + r.min_through_hole_diameter + ' · ring ' + r.min_via_annular_width + ' · via ' + r.min_via_diameter + ' · mask web ' + r.solder_mask_min_width);
     }
     if (v.review_note) row('Engineering review', v.review_note);
-    if (v.zones?.reason) row('Save blocked', v.zones.reason, 'bad');
+    if (v.zones?.reason) row('Zones', v.zones.reason, 'bad');
     for (const warning of v.advisories || []) {
       const point = warning.xy_nm.map(n => n / 1e6);
       row('Review · ' + (warning.reference || warning.net), warning.message + ' (' + point.map(n => n.toFixed(3)).join(', ') + ' mm)')
@@ -300,8 +304,16 @@ function close3d() {
   $('schematic').classList.toggle('on', sch);
   controls();
 }
+$('viewAgain').onclick = () => {
+  close3d();
+  $('three').click();
+};
 $('three').onclick = async () => {
   if (!model || busy || drag || viewerSession) return;
+  // The view shows the saved board as it is on disk now.
+  let revision = await syncDisk().catch(() => null);
+  if (!model || busy || drag || viewerSession) return;
+  $('viewProblem').hidden = true;
   cancelTool();
   const session = viewerSession = new AbortController();
   const status = $('viewStatus');
@@ -319,11 +331,19 @@ $('three').onclick = async () => {
     });
     session.signal.throwIfAborted();
     status.textContent = 'Preparing the saved PCB. The first time can take a minute on large boards…';
-    const res = await fetch('/board.glb', {
-      method: 'POST', headers: { 'X-Session': key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision: model.revision }), signal: session.signal,
-    });
-    if (!res.ok) throw Error((await res.text()) || 'Could not export this saved PCB.');
+    let res;
+    // An agent may add files at any moment, so follow the folder a few times.
+    for (let tries = 0; ; tries++) {
+      res = await fetch('/board.glb', {
+        method: 'POST', headers: { 'X-Session': key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: revision || model.revision }), signal: session.signal,
+      });
+      if (res.ok) break;
+      const why = (await res.text()) || 'KiCad could not export this saved PCB.';
+      if (tries === 3 || !FILES_CHANGED.test(why)) throw Error(why);
+      revision = (await api('disk')).revision;
+      session.signal.throwIfAborted();
+    }
     const [count, names] = (res.headers.get('X-Missing-Models') || '0;').split(';');
     let ready = '';
     await showBoard(await res.arrayBuffer(), $('space'), $('viewFit'), session.signal, {
@@ -335,12 +355,18 @@ $('three').onclick = async () => {
       (+count ? ` · ${count} part${count === '1' ? '' : 's'} without a 3D model` : '');
     status.title = +count ? 'No 3D model found: ' + names.split(',').join(', ') : '';
   } catch (e) {
-    if (!session.signal.aborted) status.textContent = e.message;
+    if (session.signal.aborted) return;
+    status.textContent = 'No 3D view';
+    $('viewWhy').textContent = FILES_CHANGED.test(e.message)
+      ? 'The project files keep changing, so the board could not be read. Try again when the agent or KiCad is done.'
+      : e.message;
+    $('viewProblem').hidden = false;
   }
 };
 function controls() {
   const n = pendingCount() || preview?.validation?.pcb_diff?.length || 0;
-  $('state').textContent = busy ? 'Working…' : model ? (n ? 'Draft' : 'Saved project') : 'No project';
+  $('state').textContent = busy ? 'Working…' : model ? (n ? 'Draft' : 'Saved project' + (leftOpen(model.saved_state) && ' with ' + leftOpen(model.saved_state))) : 'No project';
+  $('state').classList.toggle('bad', !busy && !n && !!leftOpen(model?.saved_state));
   $('dirty').textContent = n ? n + ' pending' : '';
   $('erc').disabled = busy || !model?.schematics?.length;
   $('reject').hidden = !preview?.agent || preview?.published;
@@ -348,11 +374,11 @@ function controls() {
   $('reject').disabled = busy;
   $('undo').disabled = busy || !past.length;
   $('redo').disabled = busy || !future.length;
-  // Save runs the checks itself. After a blocked result it waits for the next edit,
-  // except that sheet edits can still be saved without a blocked PCB update.
+  // Save runs the checks itself, and errors do not stop it. Only a refused
+  // outline change waits for the next edit.
   $('save').disabled =
     busy || !n || preview?.published ||
-    (!!preview?.transaction && !preview.validation.allowed && !(preview.validation.pcb_diff && pendingCount()));
+    (!!preview?.transaction && !savable(preview.validation) && !(preview.validation.pcb_diff && pendingCount()));
   $('fabRules').disabled = busy || !model || following || !!viewerSession || !!n || !!preview?.agent;
   $('manufacture').disabled = busy || !!n || !model;
   $('manufacture').hidden = !model;
@@ -387,6 +413,17 @@ function inspect() {
     return controls();
   }
   const info = $('info');
+  if (groupSize()) {
+    $('x').value = p.x;
+    $('y').value = p.y;
+    const items = groupItems();
+    info.append(
+      el('h2', groupName(items) + ' selected'),
+      el('small', items.map((q) => q.ref).join(', ')),
+      el('small', 'Drag to move them together. X and Y are those of ' + p.ref + '.'),
+    );
+    return controls();
+  }
   info.append(el('span', p.layer, 'side'), el('h2', p.ref), el('small', p.library));
   for (const [k, v] of [
     ['Value', p.value || '—'],
@@ -419,6 +456,7 @@ function select(p, focus = false) {
   if (!p) return;
   chosen = p;
   picked = new Set();
+  group = new Set();
   highlight = '';
   inspect();
   renderList();
@@ -434,11 +472,12 @@ function renderList() {
   const data = fps ? parts : (generated || model).nets.filter(Boolean);
   for (const p of data) {
     if (!(fps ? [p.ref, p.library, p.value].join(' ') : p).toLowerCase().includes(q)) continue;
-    const b = el('button', '', 'row' + ((fps ? chosen === p : highlight === p) ? ' selected' : ''));
+    const b = el('button', '', 'row' + ((fps ? chosen === p || group.has(p.id) : highlight === p) ? ' selected' : ''));
     b.innerHTML = icon(fps ? 'chip' : 'net');
     b.append(el('span', fps ? p.ref : p));
     if (fps) b.append(el('small', p.value || p.library.split(':').pop()));
-    b.onclick = () => (fps ? select(p, true) : net(p));
+    b.onclick = (e) =>
+      !fps ? net(p) : e.ctrlKey || e.shiftKey || e.metaKey ? toggleGroup(p) : select(p, true);
     l.append(b);
   }
   $('count').textContent = l.childElementCount;
@@ -808,7 +847,9 @@ function draw() {
   }
   drawTracks();
   drawPicked();
+  drawBox();
   c.restore();
+  const marked = highlight ? [] : groupSize() ? groupItems() : chosen ? [chosen] : [];
   c.textAlign = 'center';
   c.font = '600 11px Inter, "Segoe UI Variable Text", "Segoe UI", sans-serif';
   c.lineWidth = 3;
@@ -817,7 +858,7 @@ function draw() {
   if (!hidden.has('Labels') && !highlight) {
     const occupied = [];
     for (const p of parts) {
-      if (chosen === p || hidden.has(p.layer) || (p.r * S < 9 && S < 17)) continue;
+      if (marked.includes(p) || hidden.has(p.layer) || (p.r * S < 9 && S < 17)) continue;
       const x = X + p.x * S,
         y = Y + p.y * S - 5 - Math.min(25, p.r * S),
         w = 4 + p.ref.length * 3.4;
@@ -854,20 +895,8 @@ function draw() {
     c.setLineDash([]);
     circle(X + p.ox * S, Y + p.oy * S, 3, '#fdbf69');
   }
-  if (chosen && !highlight) {
-    const p = chosen,
-      a = rad(p.angle_deg),
-      cs = Math.cos(a),
-      sn = Math.sin(a),
-      pad = 4 / S,
-      [x0, y0, x1, y1] = p.box || partBox(p);
-    // Corners of the local outline, padded by 4 px, rotated with the part.
-    const corners = [
-      [x0 - pad, y0 - pad],
-      [x1 + pad, y0 - pad],
-      [x1 + pad, y1 + pad],
-      [x0 - pad, y1 + pad],
-    ].map(([u, v]) => [X + (p.x + cs * u - sn * v) * S, Y + (p.y + sn * u + cs * v) * S]);
+  for (const p of marked) {
+    const corners = partCorners(p, 4 / S).map(([x, y]) => [X + x * S, Y + y * S]);
     c.beginPath();
     corners.forEach((q, i) => (i ? c.lineTo(...q) : c.moveTo(...q)));
     c.closePath();
@@ -959,6 +988,7 @@ $('apply').onclick = () => {
   if (!to.every((n) => Number.isFinite(n) && Math.abs(n) <= 2099.999999))
     return say('Enter valid X and Y coordinates in mm.');
   if (sch) return moveSymbol(to);
+  if (groupSize()) return shiftGroup([to[0] - chosen.x, to[1] - chosen.y]);
   change(chosen, [chosen.x, chosen.y], to);
 };
 for (const k of ['x', 'y'])
@@ -990,23 +1020,41 @@ canvas.onpointerdown = (e) => {
   canvas.setPointerCapture(e.pointerId);
   const x = e.offsetX,
     y = e.offsetY,
-    pick = !sch && e.button === 0 && mode === 'select',
-    // Alt reaches a track that runs under a part.
-    p = pick && !e.altKey ? hit((x - X) / S, (y - Y) / S) : null,
-    g = pick && !p && copperHit(world(e));
+    tool = e.button === 0 && mode === 'select',
+    pick = tool && !sch,
+    // Pads first, then tracks, then the body of a part. Alt reaches a track under a part.
+    near = pick && !e.altKey ? hit(...world(e)) : null,
+    g = pick && !near && copperHit(world(e));
   if (g) return startCopperDrag(g, e);
-  if (p) select(p);
+  const p = near || (pick && !e.altKey ? bodyHit(...world(e)) : null);
+  if (p && (e.ctrlKey || e.metaKey)) return toggleGroup(p);
+  // An empty place starts a selection box. The Pan tool and the middle button pan.
+  if (!p && tool && !following) return startBox(e);
+  const several = p && groupSize() && group.has(p.id),
+    before = selectedIds();
+  if (several) {
+    chosen = p;
+    inspect();
+  } else if (p) select(p);
   drag = { p, x, y, X, Y, id: e.pointerId, from: p ? [p.x, p.y] : null };
-  // Shift moves a part without its tracks.
-  if (p && active(p) && !e.shiftKey) drag.follow = { from: { copper, routes }, held: attached(p) };
+  if (several) drag.origins = groupOrigins();
+  // Shift moves a part without its tracks. A Shift click adds the part or takes it out.
+  if (e.shiftKey) drag.before = before;
+  else if (p && active(p))
+    drag.follow = { from: { copper, routes }, held: attached(several ? drag.origins.map((o) => o.p) : p) };
   canvas.style.cursor = p ? (active(p) ? 'move' : 'not-allowed') : 'grabbing';
 };
 canvas.onpointermove = (e) => {
   const x = e.offsetX,
     y = e.offsetY;
+  hover = world(e);
   $('coords').textContent = 'X  ' + ((x - X) / S).toFixed(3) + '    Y  ' + ((y - Y) / S).toFixed(3);
   if (toolMove(e)) return;
   if (!drag || drag.id !== e.pointerId) return;
+  if (drag.box) {
+    drag.box[1] = world(e);
+    return paint();
+  }
   const dx = x - drag.x,
     dy = y - drag.y,
     p = drag.p;
@@ -1016,9 +1064,10 @@ canvas.onpointermove = (e) => {
   } else if (active(p)) {
     const grid = +$('snap').value,
       round = (n) => mm(grid * Math.round(n / grid));
-    const moved = Math.hypot(dx, dy) > 3;
+    const moved = (drag.moved ||= Math.hypot(dx, dy) > 3);
     p.x = $('x').value = moved ? round(drag.from[0] + dx / S) : drag.from[0];
     p.y = $('y').value = moved ? round(drag.from[1] + dy / S) : drag.from[1];
+    if (drag.origins) previewShift([p.x - drag.from[0], p.y - drag.from[1]]);
     if (drag.follow)
       carryCopper(p, { x: drag.from[0], y: drag.from[1], a: rad(p.angle_deg) }, drag.follow.from, drag.follow.held);
   }
@@ -1026,10 +1075,21 @@ canvas.onpointermove = (e) => {
 };
 function endDrag(cancel) {
   if (!drag) return;
+  if (drag.box) return endBox(cancel);
+  if (drag.origins && sch) return endGroupDrag(!cancel && drag.shift);
   if (drag.symbol) return endSymbolDrag(cancel);
   if (drag.copper) return endCopperDrag(cancel);
-  const { p, from, follow: tracks } = drag,
+  const { p, from, follow: tracks, origins, before, moved } = drag,
     click = !p && X === drag.X && Y === drag.Y;
+  if (before && p && !moved && !cancel) {
+    drag = null;
+    return toggleGroup(p, before);
+  }
+  if (origins) {
+    if (tracks) applyCopper(tracks.from);
+    canvas.style.cursor = 'crosshair';
+    return endGroupDrag(!cancel && moved && [p.x - from[0], p.y - from[1]]);
+  }
   drag = null;
   // A click on empty board clears the selected copper.
   if (click && !cancel && picked.size) pickCopper([]);
@@ -1046,6 +1106,13 @@ function endDrag(cancel) {
 canvas.onpointerup = () => endDrag(false);
 canvas.onlostpointercapture = canvas.onpointercancel = () => endDrag(true);
 document.onkeydown = (e) => {
+  const all = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a';
+  // Ctrl+A keeps its usual meaning in a text field and never marks the whole page.
+  if (all && !e.target.matches('textarea,input:not([type=checkbox])')) {
+    e.preventDefault();
+    if (!viewerSession && !busy && !drag && !document.querySelector('dialog[open]')) selectAll();
+    return;
+  }
   if (viewerSession) {
     if (e.key === 'Escape' && !document.querySelector('dialog[open]')) close3d();
     return;
@@ -1058,6 +1125,7 @@ document.onkeydown = (e) => {
     cancelTool();
     highlight = '';
     if (picked.size) pickCopper([]);
+    if (groupSize()) pickGroup([]);
     if (model) renderList();
     paint();
     return;
@@ -1068,6 +1136,9 @@ document.onkeydown = (e) => {
       e.preventDefault();
       $(k === 'z' && !e.shiftKey ? 'undo' : 'redo').click();
     }
+    // Marked text, such as a finding, is still copied as text.
+    if (k === 'c' && !String(getSelection())) copyGroup();
+    if (k === 'v') pasteGroup();
     return;
   }
   if (k === '/') {
@@ -1077,7 +1148,10 @@ document.onkeydown = (e) => {
   if (k === 'r') $('rotate').click();
   if (k === 'a') $('library').click();
   if (k === 'x' || k === 'w') $('route').click();
-  if (k === 'delete') $('delete').click();
+  if (k === 'delete') {
+    if (!sch && !picked.size && chosen) say(IN_SCHEMATIC);
+    $('delete').click();
+  }
   if (k === 'enter') finishLine();
   if (k === 'f') $('fit').click();
   if (k === 'h') $('pan').click();
@@ -1089,7 +1163,7 @@ window.onbeforeunload = (e) => {
     e.returnValue = '';
   }
 };
-async function task(message, fn) {
+async function task(message, fn, current = true) {
   if (busy || drag) return;
   busy = true;
   controls();
@@ -1103,6 +1177,8 @@ async function task(message, fn) {
     $('stopCheck').hidden = false;
   }, 1000);
   try {
+    // Work on the files as they are now, not as they were when the project was opened.
+    if (current && model && !following) await syncDisk();
     await fn();
     $('hint').textContent = '';
   } catch (e) {
@@ -1162,8 +1238,83 @@ async function openBoard(file, path, options={}) {
     $('newProject').hidden=true;
     $('openError').textContent='';
     showModel(next, file);
-    log('Select and drag to move  ·  Scroll to zoom  ·  F to fit board');
-  });
+    log('Drag a part to move it, or an empty place to select several  ·  Scroll to zoom  ·  Middle button pans  ·  F to fit');
+  }, false);
+}
+// Files can change while the project is open: an agent adds a library, or KiCad
+// saves the board. What the user sees is reloaded, unsaved edits never are.
+let diskAt = 0;
+async function syncDisk() {
+  const from = model;
+  if (!from || following) return null;
+  const disk = await api('disk');
+  diskAt = Date.now();
+  if (model !== from || following) return null;
+  if (disk.revision === model.revision) {
+    $('diskBadge').hidden = true;
+    return disk.revision;
+  }
+  if (disk.design === model.design) {
+    // Only other files changed. Everything on screen and in the draft still fits.
+    model.revision = disk.revision;
+    if (preview?.transaction) {
+      if (preview.again) preview.outdated = true;
+      else preview = null;
+    }
+    $('diskBadge').hidden = true;
+    controls();
+    autosave();
+    return disk.revision;
+  }
+  if (held() || placing || drag) {
+    const edits = pendingCount() || preview?.transaction;
+    $('diskText').textContent = edits
+      ? 'Your unsaved edits are kept, but they were made on the old files.'
+      : 'Reload to see the change.';
+    $('diskReload').textContent = edits ? 'Discard my edits and reload' : 'Reload project';
+    $('diskBadge').hidden = false;
+    return disk.revision;
+  }
+  await reloadModel();
+  return model.revision;
+}
+// Show the saved files again without losing the place on the board or sheet.
+async function reloadModel() {
+  const saved = await api('load'),
+    view = { X, Y, S, sch, file: sheet?.file, ref: (sch ? symbol : chosen)?.ref, hidden, layers: layerList.join() };
+  showModel(saved, 'live', true);
+  if (view.layers === layerList.join()) {
+    hidden = view.hidden;
+    layers();
+  }
+  if (view.sch) {
+    setView(true, docs.find((d) => d.file === view.file) || sheet);
+    symbol = sheet.symbols.find((p) => p.ref === view.ref) || null;
+  } else chosen = parts.find((p) => p.ref === view.ref) || null;
+  if (view.sch === sch) [X, Y, S] = [view.X, view.Y, view.S];
+  $('diskBadge').hidden = true;
+  inspect();
+  renderList();
+  paint();
+  log('The project files changed, so the project was reloaded');
+}
+async function reloadProject() {
+  const n = pendingCount();
+  if (n && !confirm('Discard ' + n + (n === 1 ? ' unsaved edit' : ' unsaved edits') + ' and load the changed files?')) return false;
+  close3d();
+  await task('Reloading project…', async () => {
+    cancelTool();
+    clearTimeout(saveTimer);
+    if (n) await api('draft_discard');
+    preview = null;
+    await reloadModel();
+  }, false);
+  return true;
+}
+$('diskReload').onclick = reloadProject;
+async function diskTick() {
+  if (!model || busy || drag || following || recovering || Date.now() - diskAt < 2000) return;
+  await syncDisk();
 }
 // Replace the open model and all derived view state. `keep` preserves the
 // activity log and view (used while following an agent).
@@ -1183,7 +1334,7 @@ function showModel(next, file, keep = false) {
   preview = null;
   configureLayers(model);
   recovering = true;
-  initStudio(file);
+  initStudio(file, keep);
   prepare();
   pcbBounds = bounds;
   fit();
@@ -1266,7 +1417,7 @@ function describe(e) {
       const why = e.reasons || [];
       const result = e.allowed
         ? 'checks passed'
-        : 'blocked: ' + (why.slice(0, 3).join('; ') || (e.new_errors || 0) + ' new error(s)') + (why.length > 3 ? '; and more' : '');
+        : (e.can_save === false ? 'blocked: ' : 'has errors: ') + (why.slice(0, 3).join('; ') || (e.new_errors || 0) + ' new error(s)') + (why.length > 3 ? '; and more' : '');
       const extra =
         (e.unrouted ? '  ·  ' + (e.routing || 'unrouted') + ', ' + e.unrouted + ' connection(s) open' : '') +
         (e.silk ? '  ·  ' + e.silk + ' silkscreen overlap(s)' : '') +
@@ -1277,7 +1428,7 @@ function describe(e) {
       return ['Agent picked footprints (' + (e.placements || 0) + (e.placements === 1 ? ' explicit placement): ' : ' explicit placements): ') + (e.footprints || []).map((f) => f.ref + ' ' + libName(f.library)).join(', ')];
     case 'transaction':
     case 'validate':
-      return ['Agent ' + (e.action || e.tool) + (e.output ? ' → ' + leaf(e.output) : ''), e.output ? 'good' : ''];
+      return ['Agent ' + (e.action || e.tool) + (e.output ? ' → ' + leaf(e.output) : '') + (leftOpen(e.saved) && '  ·  saved with ' + leftOpen(e.saved)), e.output ? 'good' : ''];
     case 'open':
       return ['Agent opened ' + leaf(e.board, 2)];
     case 'manufacture':
@@ -1342,7 +1493,7 @@ async function followEvent(e) {
     candidate.tx = e.tx;
     await followShow(
       candidate,
-      'Draft · ' + (e.allowed ? 'checks passed' : 'blocked'),
+      'Draft · ' + (e.allowed ? 'checks passed' : e.can_save === false ? 'blocked' : 'has errors'),
       e.layout || e.routes || e.copper || e.moves || e.zones ? 'pcb' : 'sch',
     );
     if (following && candidate.validation) {
@@ -1376,10 +1527,11 @@ function setWaiting(on) {
   if (on) followState('This draft is not saved');
 }
 $('followEnd').onclick = () => {
-  if (following && !busy) task('Opening the saved project…', stopFollow);
+  if (following && !busy) task('Opening the saved project…', stopFollow, false);
 };
 function agentBadge(on) {
   $('followBadge').hidden = !on;
+  showSteps(on);
   if (on && held())
     followState(pendingCount() || preview?.transaction ? 'Save or discard your edits to see its changes' : '');
 }
@@ -1390,6 +1542,7 @@ async function agentTick() {
   const events = feed.events;
   if (events.length) lastEvent = events.at(-1);
   const working = !!lastEvent && fresh(lastEvent);
+  readSteps(events, feedAt, held());
   agentBadge(working || draftShown());
   // Leave the events unread; they are shown once the user's own work is done.
   if (held()) return;
@@ -1437,6 +1590,7 @@ function startFollow() {
   followAt = folderOf(model.path);
   chosen = null;
   picked = new Set();
+  group = new Set();
   document.body.classList.add('following');
   followState('');
   renderList();
@@ -1449,6 +1603,7 @@ function endFollowView() {
   lastEvent = null;
   document.body.classList.remove('following');
   $('followBadge').hidden = true;
+  showSteps(false);
 }
 async function stopFollow() {
   // A draft the agent never committed gives way to the saved project.
@@ -1463,6 +1618,7 @@ async function stopFollow() {
   polling = true;
   try {
     await agentTick();
+    await diskTick();
   } catch { /* Retry on the next poll. */ }
   finally { polling = false; }
   setTimeout(agentLoop, following ? 150 : 500);
@@ -1512,7 +1668,7 @@ $('syncBoard').onclick = () => task('Checking linked footprints and copper...', 
       change.reference,describe(change.before),describe(change.after)]) row.insertCell().textContent = value;
   }
   $('syncStatus').textContent = v.pcb_diff.length+' linked changes. '+v.unrouted+' unrouted. '+
-    (v.allowed ? 'Ready for review and saving.' : 'Save blocked. See Design checks.');
+    (v.allowed ? 'Ready for review and saving.' : savable(v) ? 'It has errors, see Design checks. You can save and fix them later.' : 'Save blocked. See Design checks.');
   $('pcbChanges').showModal();
 });
 $('fabRules').onclick = async () => {
@@ -1532,18 +1688,20 @@ $('profileStage').onclick = () => {
   stageBoard({fab_profile: $('profileName').value}, 'Checking fabrication profile…');
 };
 function stageBoard(options, message) {
-  task(message, async () => {
+  const run = async () => {
+    for (const m of options.moves || []) m.revision = model.revision;
     const result = await api('draft', {draft: {...makeDraft(), ...options}});
     const candidate = await api('agent_candidate', {tx: result.transaction});
-    if (candidate.revision !== result.digest) throw Error('Candidate changed since validation.');
+    if (candidate.revision !== result.digest) throw Error('This draft was changed on disk. Run the checks again.');
     cancelTool();
     past = [];
     future = [];
     useLayout(candidate);
-    preview = {...result, agent: true, copper: true, profileEdit: !!options.fab_profile};
+    preview = {...result, agent: true, copper: true, profileEdit: !!options.fab_profile, again: run};
     report([result]);
     inspect();
-  });
+  };
+  task(message, run);
 }
 // Interactive shove from the track tool: the drawn track is committed and
 // copper it displaces is rerouted around it in one checked draft.
@@ -1563,6 +1721,17 @@ $('flip').onclick = () => {
   );
 };
 // Check the draft, or the saved board when nothing is pending.
+// Errors never keep work from being saved, only an outline change that the user
+// did not agree to.
+const savable = (v) => v.can_save ?? v.allowed;
+// What a saved project still has open, such as "5 errors and 12 open connections".
+function leftOpen(state) {
+  const errors = (state?.drc_errors || 0) + (state?.erc_errors || 0),
+    open = state?.unrouted || 0;
+  return [errors && errors + (errors === 1 ? ' error' : ' errors'), open && open + (open === 1 ? ' open connection' : ' open connections')]
+    .filter(Boolean)
+    .join(' and ');
+}
 async function checkDesign() {
   preview = null;
   $('result').className = '';
@@ -1578,12 +1747,12 @@ function report(moves) {
   const message = v.zones?.reason || (!moves.length
     ? v.baseline_errors + ' existing errors.'
     : v.autoroute && v.unrouted
-      ? 'Save blocked. ' + v.unrouted + ' connections remain unrouted.'
+      ? v.unrouted + ' connections remain unrouted. You can save and route them later.'
     : v.allowed
       ? 'No new errors. Ready to save.' + (v.routing ? ' ' + v.unrouted + ' connections are ' + v.routing + ' yet.' : '')
-      : 'Save blocked. ' +
+      : (savable(v) ? '' : 'Save blocked. ') +
         (v.new_or_uncertain.length + (v.erc?.new_or_uncertain.length || 0) + (v.blocking_findings?.length || 0)) +
-        ' new or changed errors.');
+        ' new or changed errors.' + (savable(v) ? ' You can save and fix them later.' : ''));
   $('result').className = (moves.length ? v.allowed : !v.baseline_errors) ? 'good' : 'bad';
   $('result').textContent = message;
   log(message, $('result').className);
@@ -1645,11 +1814,19 @@ async function saveFab() {
 $('fabSave').onclick = () => saveFab().catch(fail);
 $('save').onclick = () =>
   task('Checking and saving project…', async () => {
-    // Reuse a result that already passed for exactly this draft.
-    if (!preview?.transaction || !preview.validation.allowed) {
-      await checkDesign();
-      if (!preview.validation.allowed) return;
+    // Other project files changed since this proposal was checked: check it again.
+    if (preview?.outdated) {
+      const { again } = preview;
+      clearDraft();
+      await again();
+      if (!savable(preview.validation)) return;
     }
+    // Reuse the checks when they were made for exactly this draft.
+    if (!preview?.transaction || !savable(preview.validation)) {
+      await checkDesign();
+      if (!savable(preview.validation)) return;
+    }
+    const checked = preview.validation;
     const out = await api('transaction', {
       transaction: preview.transaction,
       digest: preview.digest,
@@ -1659,7 +1836,16 @@ $('save').onclick = () =>
       clearTimeout(saveTimer);
       await api('draft_discard');
       showModel(await api('load'),'live',true);
-      log('Saved '+model.board,'good');
+      if (!following) resetChat();
+      const left = leftOpen(checked.state);
+      log('Saved ' + model.board + (left && ' with ' + left + '. Design checks lists them'), checked.allowed ? 'good' : 'bad');
+      if (!checked.allowed) {
+        // Keep the errors in view. They still have to be fixed.
+        preview = { validation: checked };
+        $('result').className = 'bad';
+        $('result').textContent = 'Saved with ' + left + '. Manufacturing needs a board without them.';
+        switchTab('issues');
+      }
       return;
     }
     preview.published = true;

@@ -107,12 +107,7 @@ try:
     assert not v["allowed"] and any(
         f["type"] == "clearance" for f in v["new_or_uncertain"]
     ), v
-    assert "error" in tool(
-        "cf_transaction",
-        action="commit",
-        transaction=bad["transaction"],
-        digest=bad["digest"],
-    )
+    assert v["can_save"] and any("learance" in e for e in bad["errors"]), bad
     route["vias"][0] = via
     good = illustrated("cf_draft", "routed", routes=routes, **args)
     v = good["validation"]

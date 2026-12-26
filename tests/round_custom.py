@@ -86,6 +86,11 @@ try:
     packs = library(source="project", item="packages", symbol="Mine:DEMO22")
     assert [p["footprint"] for p in packs["packages"]] == ["Mine:DEMO_SOT"], packs
 
+    # KiCad's plain M3 hole has no pins and no net.
+    hole = dict(
+        lib="Mechanical:MountingHole", value="MountingHole", angle=0,
+        footprint="MountingHole:MountingHole_3.2mm_M3",
+    )
     # Two of them in parallel, on nets VIN and GND.
     places = {f"U{i}": nm(50.8, 25.4 * i) for i in (1, 2)}
     labels = [
@@ -102,6 +107,10 @@ try:
                 symbols=[
                     dict(part, reference=r, xy=xy, footprint="Mine:DEMO_SOT")
                     for r, xy in places.items()
+                ]
+                + [
+                    dict(hole, reference=f"H{i}", xy=nm(101.6, 25.4 * i))
+                    for i in (1, 2, 3)
                 ],
                 labels=labels,
             )
@@ -115,7 +124,10 @@ try:
     pose = lambda r, x, y: dict(reference=r, x_nm=nm(x)[0], y_nm=nm(y)[0], rotation=0)
     off = tool("cf_layout", revision=rev, board=size, placements=[pose("U1", 14, 14)])
     assert "round board" in off["error"], off
-    poses = [pose("U1", 40, 45), pose("U2", 50, 45)]
+    poses = [
+        pose("U1", 40, 45), pose("U2", 50, 45),
+        pose("H1", 45, 15), pose("H2", 71, 60), pose("H3", 19, 60),
+    ]
     made = tool("cf_layout", revision=rev, board=size, placements=poses)
     assert made["edge_bbox_size_nm"] == [70_000_000] * 2, made
     made_board = commit(
@@ -147,11 +159,27 @@ try:
     assert "geometry" in v, v
     commit(staged)
     zone = tool("cf_inspect", query="board")
+    placed = {f["ref"]: f["xy_nm"] for f in zone["footprints"]}
+    assert placed["H2"] == nm(71, 60) and len(placed) == 5, placed
+    rev = tool("cf_inspect", query="summary")["revision"]
+    # Sheet changes still reach a board with holes, and a hole can be added.
+    synced = tool(
+        "cf_draft",
+        revision=rev,
+        sync_pcb=True,
+        sheets=[dict(file="Blank.kicad_sch", symbols=[dict(hole, reference="H4", xy=nm(101.6, 101.6))])],
+    )
+    change = synced["validation"]["pcb_diff"]
+    assert [c["reference"] for c in change] == ["H4"], change
+    review = tool(
+        "cf_inspect", query="review", currents_a={"/VIN": 0.1, "/GND": 0.1}, power_w={"U1": 0, "U2": 0}
+    )
+    assert "error" not in review and "H1" not in str(review.get("todo")), review
     picture = tool("cf_inspect", query="image")
     assert "error" not in zone and "error" not in picture, picture
     rev = tool("cf_inspect", query="summary")["revision"]
     refit = tool("cf_draft", revision=rev, board={})
     assert "diameter_nm" in refit["error"], refit
-    print("PASS project library part placed, round outline, clipped pour")
+    print("PASS project library part, mounting holes, round outline, clipped pour, sync")
 finally:
     server.kill()

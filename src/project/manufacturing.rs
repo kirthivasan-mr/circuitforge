@@ -197,7 +197,7 @@ impl Project {
         fs::create_dir(&base)?;
         ensure!(
             tree(&self.root, Some(&base))? == revision && tree(&base, None)? == revision,
-            "stale revision: the project changed since it was inspected"
+            CHANGED
         );
         let pcb = base.join(&self.name);
         let sch = pcb.with_extension("kicad_sch");

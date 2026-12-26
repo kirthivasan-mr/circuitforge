@@ -23,6 +23,7 @@ const GRID: i64 = 5_000;
 /// Default clearance and rounding when the outline is fitted to the courtyards.
 const MARGIN: i64 = 3 * MM;
 const FIT_GRID: i64 = 100_000;
+const EDGE_GAP: i64 = 500_000;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Bounds {
@@ -110,6 +111,49 @@ impl Bounds {
         Ok(bounds)
     }
 
+    /// The room a part that is already on the board takes, in board coordinates.
+    /// Parts on the back only block their through holes. None when nothing is in the way.
+    pub(super) fn occupied(fp: &Node) -> Result<Option<Self>> {
+        let at = fp.all("at").next().context("missing footprint pose")?;
+        let angle = degrees(at)?;
+        let [x, y] = pos(at)?;
+        let mut corners = vec![];
+        let mut add = |lo: Point, hi: Point| {
+            corners.extend([lo, hi, [lo[0], hi[1]], [hi[0], lo[1]]]);
+        };
+        let front = fp.field("layer") != "B.Cu";
+        match Self::courtyard(fp) {
+            Ok(b) if front => add(b.lo, b.hi),
+            _ => {
+                for pad in fp
+                    .all("pad")
+                    .filter(|p| front || p.arg(2).ends_with("thru_hole"))
+                {
+                    let size = pos(pad.all("size").next().context("missing pad size")?)?;
+                    let c = pos(pad.all("at").next().context("missing pad position")?)?;
+                    // Half the diagonal covers the pad at any angle.
+                    let r = ((size[0] as f64).hypot(size[1] as f64) / 2.).ceil() as i64;
+                    add(c.map(|v| v - r), c.map(|v| v + r));
+                }
+            }
+        }
+        let mut points = corners.into_iter().map(|p| {
+            let [u, v] = turned(p, angle);
+            [x + u, y + v]
+        });
+        let Some(first) = points.next() else {
+            return Ok(None);
+        };
+        let mut bounds = Self {
+            lo: first,
+            hi: first,
+            edge: None,
+            overhang: 0,
+        };
+        points.for_each(|p| bounds.include(p));
+        Ok(Some(bounds))
+    }
+
     fn at(mut self, xy: Point, rotation: u16) -> Self {
         for _ in 0..rotation / 90 {
             // (x, y) -> (y, -x): the y axis becomes x, x becomes a negated y.
@@ -129,22 +173,6 @@ impl Bounds {
         self
     }
 
-    fn inside(self, limits: &Limits) -> bool {
-        (0..2).all(|i| {
-            let on_edge = |high: bool| self.edge == Some((i, high));
-            let lo_ok = if on_edge(false) {
-                (self.lo[i] - limits[i][0]).abs() <= GRID
-            } else {
-                self.lo[i] > limits[i][0]
-            };
-            let hi_ok = if on_edge(true) {
-                (self.hi[i] - limits[i][1]).abs() <= GRID
-            } else {
-                self.hi[i] < limits[i][1]
-            };
-            lo_ok && hi_ok
-        })
-    }
     /// Whether the points of this rectangle lie in the circle inside `limits`.
     fn in_circle(self, limits: &Limits, corners: bool) -> bool {
         let r = (limits[0][1] - limits[0][0]) as f64 / 2.;
@@ -159,6 +187,37 @@ impl Bounds {
         signs
             .iter()
             .all(|s| (mid[0] + s[0] * half[0] - c[0]).hypot(mid[1] + s[1] * half[1] - c[1]) < r)
+    }
+    /// Whether the rectangle lies inside the first loop and touches no other.
+    fn within(self, loops: &[Vec<Point>]) -> bool {
+        let Some((board, cutouts)) = loops.split_first() else {
+            return true;
+        };
+        let crosses = |a: Point, b: Point| {
+            // The part of the line from a to b that is inside the rectangle.
+            let (mut from, mut to) = (0f64, 1f64);
+            for i in 0..2 {
+                let (p, d) = (a[i] as f64, (b[i] - a[i]) as f64);
+                let (lo, hi) = (self.lo[i] as f64, self.hi[i] as f64);
+                if d == 0. {
+                    if p < lo || p > hi {
+                        return false;
+                    }
+                } else {
+                    let (s, e) = ((lo - p) / d, (hi - p) / d);
+                    from = from.max(s.min(e));
+                    to = to.min(s.max(e));
+                }
+            }
+            from <= to
+        };
+        outline::inside(self.lo, board)
+            && !cutouts.iter().any(|c| outline::inside(self.lo, c))
+            && !loops.iter().any(|l| {
+                l.iter()
+                    .zip(l.iter().cycle().skip(1))
+                    .any(|(a, b)| crosses(*a, *b))
+            })
     }
     fn overlaps(self, other: Self) -> bool {
         (0..2).all(|i| self.lo[i] < other.hi[i] && other.lo[i] < self.hi[i])
@@ -268,10 +327,16 @@ pub(super) struct Plan<'a> {
     pub(super) limits: Limits,
     /// The board is the circle inside `limits`.
     pub(super) round: bool,
+    /// The outline and its cutouts when it is neither a rectangle nor a circle.
+    pub(super) loops: Vec<Vec<Point>>,
     defaults: Vec<Bounds>,
+    /// Parts already on the board. They never move.
+    pub(super) fixed: Vec<(String, Bounds)>,
     actual: Vec<(&'a str, Bounds)>,
     poses: Vec<Placement>,
     problems: Vec<String>,
+    /// Parts without a free place.
+    pub(super) left_out: Vec<String>,
 }
 
 impl<'a> Plan<'a> {
@@ -280,21 +345,87 @@ impl<'a> Plan<'a> {
             edges: vec![],
             limits,
             round: false,
+            loops: vec![],
             defaults: vec![],
+            fixed: vec![],
             actual: vec![],
             poses: vec![],
             problems: vec![],
+            left_out: vec![],
         }
     }
-    /// Room for a part that is placed automatically, whole courtyard included.
+    /// Where the board ends on one side of a part: the same line twice on a
+    /// rectangle. On a round board the first is the depth at which the part's
+    /// whole edge is still on the board, the second where the edge just touches
+    /// the circle. None when the part reaches past the circle sideways.
+    fn rim(&self, part: Bounds, axis: usize, high: bool) -> Option<[i64; 2]> {
+        let [lo, hi] = self.limits[axis];
+        if !self.round {
+            return Some([self.limits[axis][usize::from(high)]; 2]);
+        }
+        let r = (hi - lo) as f64 / 2.;
+        let other = self.limits[1 - axis];
+        let middle = (other[0] + other[1]) as f64 / 2.;
+        let [a, b] = [part.lo[1 - axis], part.hi[1 - axis]].map(|v| v as f64 - middle);
+        let far = a.abs().max(b.abs());
+        let near = if a < 0. && b > 0. {
+            0.
+        } else {
+            a.abs().min(b.abs())
+        };
+        // Past 45 degrees the part belongs to the neighbouring side.
+        if far > r * std::f64::consts::FRAC_1_SQRT_2 {
+            return None;
+        }
+        let c = (lo + hi) as f64 / 2.;
+        let side = if high { 1. } else { -1. };
+        Some([far, near].map(|v| (c + side * (r * r - v * v).sqrt()).round() as i64))
+    }
+    /// How far to move an edge part so that its marked side lies on the edge.
+    fn to_edge(&self, part: Bounds) -> Option<i64> {
+        let (axis, high) = part.edge?;
+        let [deep, _] = self.rim(part, axis, high)?;
+        let now = if high { part.hi[axis] } else { part.lo[axis] };
+        // Round towards the middle of the board, so the edge stays on it.
+        let by = deep - now;
+        Some(if high {
+            by.div_euclid(GRID) * GRID
+        } else {
+            -(-by).div_euclid(GRID) * GRID
+        })
+    }
+    fn inside(&self, part: Bounds) -> bool {
+        (0..2).all(|i| {
+            [false, true].into_iter().all(|high| {
+                let v = if high { part.hi[i] } else { part.lo[i] };
+                if part.edge == Some((i, high)) {
+                    self.rim(part, i, high)
+                        .is_some_and(|[a, b]| (a.min(b) - GRID..=a.max(b) + GRID).contains(&v))
+                } else if high {
+                    v < self.limits[i][1]
+                } else {
+                    v > self.limits[i][0]
+                }
+            })
+        })
+    }
+    /// Room for a part that is placed automatically, whole courtyard included and
+    /// with KiCad's usual copper distance to the board edge.
     fn free(&self, part: Bounds) -> bool {
-        part.inside(&self.limits)
-            && (!self.round || part.edge.is_some() || part.in_circle(&self.limits, true))
+        if part.edge.is_some() {
+            return self.inside(part);
+        }
+        let mut wide = part;
+        wide.lo = wide.lo.map(|v| v - EDGE_GAP);
+        wide.hi = wide.hi.map(|v| v + EDGE_GAP);
+        self.inside(wide)
+            && (!self.round || wide.in_circle(&self.limits, true))
+            && wide.within(&self.loops)
     }
     /// A stated position. A courtyard is often round itself, such as that of a
     /// mounting hole, so only the middle of each side has to be on a round board.
     fn accepts(&self, part: Bounds) -> bool {
-        part.inside(&self.limits)
+        self.inside(part)
             && (!self.round || part.edge.is_some() || part.in_circle(&self.limits, false))
     }
     /// Every overlap and off-board part in one message, with the distance to move.
@@ -302,11 +433,42 @@ impl<'a> Plan<'a> {
         ensure!(self.problems.is_empty(), "{}", self.problems.join("; "));
         Ok(())
     }
+    /// The nearest free place along the board edge for a part that has to be on it.
+    fn along_edge(&self, part: Bounds, set: &[Bounds], gap: i64) -> Option<Point> {
+        let (axis, _) = part.edge?;
+        let other = 1 - axis;
+        let [lo, hi] = self.limits[other];
+        let up = |v: i64| (v + GRID - 1).div_euclid(GRID) * GRID;
+        let mut steps = vec![0];
+        for b in set {
+            steps.push(up(b.hi[other] + gap - part.lo[other]));
+            steps.push(-up(part.hi[other] + gap - b.lo[other]));
+        }
+        let first = up(lo - part.lo[other]);
+        steps.extend((0..=(hi - lo) / (MM / 2)).map(|i| first + i * MM / 2));
+        steps.sort_by_key(|v| v.abs());
+        steps.into_iter().find_map(|along| {
+            let mut to = part;
+            let mut by = [0; 2];
+            by[other] = along;
+            to.shift(by);
+            by[axis] = self.to_edge(to)?;
+            let mut depth = [0; 2];
+            depth[axis] = by[axis];
+            to.shift(depth);
+            let mut wide = to;
+            wide.lo = wide.lo.map(|v| v - gap + 1);
+            wide.hi = wide.hi.map(|v| v + gap - 1);
+            (self.free(to) && !set.iter().any(|b| wide.overlaps(*b))).then_some(by)
+        })
+    }
     /// Move overlapping parts to the nearest free place, keeping rotations and
-    /// board-edge alignment. Parts that already fit stay where they are.
-    pub(super) fn spread(&self) -> Result<Vec<Placement>> {
+    /// board-edge alignment. Parts that already fit stay where they are. The
+    /// second list names the parts that fit nowhere.
+    pub(super) fn spread(&self) -> Result<(Vec<Placement>, Vec<String>)> {
         const GAP: i64 = 250_000;
         let mut poses = self.poses.clone();
+        let mut left_out = self.left_out.clone();
         let rects: Vec<Bounds> = self.actual.iter().map(|(_, b)| *b).collect();
         // Connectors own their edge, and large parts are the hardest to fit.
         let mut order: Vec<usize> = (0..rects.len()).collect();
@@ -314,11 +476,23 @@ impl<'a> Plan<'a> {
             let size = |axis: usize| i128::from(rects[i].hi[axis] - rects[i].lo[axis]);
             (rects[i].edge.is_none(), -(size(0) * size(1)))
         });
-        let mut set: Vec<Bounds> = vec![];
+        let mut set: Vec<Bounds> = self.fixed.iter().map(|(_, b)| *b).collect();
         for i in order {
             let part = rects[i];
             if self.accepts(part) && !set.iter().any(|b| part.overlaps(*b)) {
                 set.push(part);
+                continue;
+            }
+            if part.edge.is_some() {
+                let Some(by) = self.along_edge(part, &set, GAP) else {
+                    left_out.push(poses[i].reference.clone());
+                    continue;
+                };
+                let mut to = part;
+                to.shift(by);
+                set.push(to);
+                poses[i].x_nm += by[0];
+                poses[i].y_nm += by[1];
                 continue;
             }
             // The nearest free place touches a neighbour or the board edge on
@@ -326,11 +500,12 @@ impl<'a> Plan<'a> {
             let up =
                 |v: i64| v.div_euclid(GRID) * GRID + if v.rem_euclid(GRID) == 0 { 0 } else { GRID };
             let steps = [0, 1].map(|axis| {
-                if part.edge.is_some_and(|(a, _)| a == axis) {
-                    return vec![0];
-                }
                 let [lo, hi] = self.limits[axis];
-                let mut by = vec![0, up(lo + 1 - part.lo[axis]), -up(part.hi[axis] + 1 - hi)];
+                let mut by = vec![
+                    0,
+                    up(lo + EDGE_GAP + 1 - part.lo[axis]),
+                    -up(part.hi[axis] + EDGE_GAP + 1 - hi),
+                ];
                 for b in &set {
                     by.push(up(b.hi[axis] + GAP - part.lo[axis]));
                     by.push(-up(part.hi[axis] + GAP - b.lo[axis]));
@@ -360,19 +535,18 @@ impl<'a> Plan<'a> {
                     }
                 }
             }
-            let (_, by) = best.with_context(|| {
-                format!(
-                    "no free place for {}: the parts do not fit the board area without overlapping. Use a larger board (width_nm and height_nm) or place some of them by hand",
-                    poses[i].reference
-                )
-            })?;
+            let Some((_, by)) = best else {
+                left_out.push(poses[i].reference.clone());
+                continue;
+            };
             let mut to = part;
             to.shift(by);
             set.push(to);
             poses[i].x_nm += by[0];
             poses[i].y_nm += by[1];
         }
-        Ok(poses)
+        poses.retain(|p| !left_out.contains(&p.reference));
+        Ok((poses, left_out))
     }
     pub(super) fn place(
         &mut self,
@@ -381,7 +555,7 @@ impl<'a> Plan<'a> {
         center: Point,
         shape: Bounds,
         requested: Option<&Placement>,
-    ) -> Result<(Point, u16)> {
+    ) -> Result<Option<(Point, u16)>> {
         let index = self.actual.len() as i64;
         let (cols, x0, y0, dx, dy) = if count <= 12 {
             (4, 24, 23, 24, 22)
@@ -406,11 +580,23 @@ impl<'a> Plan<'a> {
                 site[axis] = limits[axis][high as usize]
                     - if high { shape.hi[axis] } else { shape.lo[axis] };
             }
-            site.map(|v| (v + GRID / 2).div_euclid(GRID) * GRID)
+            let mut site = site.map(|v| (v + GRID / 2).div_euclid(GRID) * GRID);
+            // A round edge lies closer to the middle away from its centre line.
+            if self.round
+                && let Some((axis, _)) = shape.edge
+                && let Some(by) = self.to_edge(shape.at(site, 0))
+            {
+                site[axis] += by;
+            }
+            site
         };
         let fits = |&xy: &Point| {
             let rect = shape.at(xy, 0);
-            self.free(rect) && !self.defaults.iter().any(|b| rect.overlaps(*b))
+            self.free(rect)
+                && !self.defaults.iter().any(|b| rect.overlaps(*b))
+                && !self.fixed.iter().any(|(_, b)| rect.overlaps(*b))
+                // Beside parts of a saved board, stated positions come first.
+                && (self.fixed.is_empty() || !self.actual.iter().any(|(_, b)| rect.overlaps(*b)))
         };
         // Keep default slots independent of partial overrides. Search nearby
         // millimetre sites when an unusually large package blocks a slot.
@@ -434,12 +620,13 @@ impl<'a> Plan<'a> {
         }
         let (xy, angle) = match requested {
             Some(p) => ([p.x_nm, p.y_nm], p.rotation),
-            None => (
-                default.with_context(|| {
-                    format!("no default space for {reference}, supply placements or a larger board")
-                })?,
-                0,
-            ),
+            None => {
+                let Some(xy) = default else {
+                    self.left_out.push(reference.to_owned());
+                    return Ok(None);
+                };
+                (xy, 0)
+            }
         };
         let mut rect = shape.at(xy, angle);
         if let Some(side) = requested.and_then(|p| p.edge.as_deref()) {
@@ -448,12 +635,19 @@ impl<'a> Plan<'a> {
             )?;
             let (axis, high) = (index / 2, index % 2 == 1);
             if let Some(marker) = rect.edge {
+                let turn = (0..4)
+                    .map(|t| t * 90)
+                    .find(|t| shape.at([0, 0], *t).edge == Some((axis, high)))
+                    .unwrap_or_default();
                 ensure!(
                     marker == (axis, high),
-                    "rotate {reference} to put its PCB Edge marker on {side}"
+                    "rotate {reference} to put its PCB Edge marker on {side}: use rotation {turn}"
                 );
             } else {
-                let limit = limits[axis][high as usize];
+                // On a round board the edge is where the part leaves the circle.
+                let limit = self.rim(rect, axis, high).with_context(|| {
+                    format!("{reference} is too far from the middle of the {side} side of this round board to sit on its edge")
+                })?[0];
                 let end = if high {
                     &mut rect.hi[axis]
                 } else {
@@ -477,7 +671,7 @@ impl<'a> Plan<'a> {
         if let Some((axis, high)) = rect.edge {
             self.edges.push(json!({"reference":reference,"edge":SIDES[axis*2+high as usize],"overhang_nm":rect.overhang,"marker":shape.edge.is_some()}));
         }
-        if rect.inside(&limits) && !self.accepts(rect) {
+        if self.inside(rect) && !self.accepts(rect) {
             self.problems.push(format!(
                 "off-board courtyard for {reference}: it is outside the round board, centre {}, {} mm and diameter {} mm",
                 (limits[0][0] + limits[0][1]) as f64 / 2e6,
@@ -485,19 +679,11 @@ impl<'a> Plan<'a> {
                 (limits[0][1] - limits[0][0]) as f64 / 1e6
             ));
         }
-        if !rect.inside(&limits) {
-            let out = [0, 1].map(|i| {
-                (limits[i][0] - rect.lo[i])
-                    .max(rect.hi[i] - limits[i][1])
-                    .max(0) as f64
-                    / 1e6
-            });
-            self.problems.push(format!(
-                "off-board courtyard for {reference} (outside by {:.2} mm in x, {:.2} mm in y)",
-                out[0], out[1]
-            ));
+        if !self.inside(rect) {
+            self.problems.push(self.outside(reference, xy, angle, rect));
         }
-        for (other, b) in &self.actual {
+        let fixed = self.fixed.iter().map(|(r, b)| (r.as_str(), b));
+        for (other, b) in fixed.chain(self.actual.iter().map(|(r, b)| (*r, b))) {
             if rect.overlaps(*b) {
                 let by = rect.needed(*b).map(|v| v as f64 / 1e6);
                 self.problems.push(format!(
@@ -514,7 +700,34 @@ impl<'a> Plan<'a> {
             rotation: angle,
             edge: requested.and_then(|p| p.edge.clone()),
         });
-        Ok((xy, angle))
+        Ok(Some((xy, angle)))
+    }
+    /// Why a part is off the board, and where it would fit.
+    fn outside(&self, reference: &str, xy: Point, angle: u16, rect: Bounds) -> String {
+        if let Some((axis, high)) = rect.edge {
+            let side = SIDES[axis * 2 + usize::from(high)];
+            let place = match self.along_edge(rect, &[], 1) {
+                Some(by) => format!(
+                    "Put it at x_nm {}, y_nm {} (rotation {angle}), leave out its placement, or pass spread:true",
+                    xy[0] + by[0],
+                    xy[1] + by[1]
+                ),
+                None => "It is too wide for this side. Turn it to another side".to_owned(),
+            };
+            return format!(
+                "{reference} belongs on the board edge: with rotation {angle} its edge side must lie on the {side} edge of the board. {place}"
+            );
+        }
+        let out = [0, 1].map(|i| {
+            (self.limits[i][0] - rect.lo[i])
+                .max(rect.hi[i] - self.limits[i][1])
+                .max(0) as f64
+                / 1e6
+        });
+        format!(
+            "off-board courtyard for {reference} (outside by {:.2} mm in x, {:.2} mm in y)",
+            out[0], out[1]
+        )
     }
 }
 
@@ -528,7 +741,7 @@ mod tests {
         )?;
         let shape = Bounds::courtyard(&fp)?;
         let mut plan = Plan::new(LIMITS);
-        let (xy, _) = plan.place("J1", 2, [0, 0], shape, None)?;
+        let (xy, _) = plan.place("J1", 2, [0, 0], shape, None)?.unwrap();
         assert_eq!(xy[1], 76 * MM);
         assert_eq!(plan.edges[0]["overhang_nm"], 2 * MM);
         let mut p = Placement {
@@ -573,12 +786,13 @@ mod tests {
         let message = plan.finish().unwrap_err().to_string();
         assert_eq!(message.matches("overlapping").count(), 15, "{message}");
         assert!(message.contains("R1 (move R2 by"), "{message}");
-        let fixed = plan.spread()?;
+        let (fixed, left_out) = plan.spread()?;
+        assert!(left_out.is_empty());
         build(&fixed)?.finish()?;
         // The connector stays on its edge.
         assert_eq!(fixed[5].y_nm, 76 * MM);
         // Placements that already fit are returned unchanged.
-        assert_eq!(json!(build(&fixed)?.spread()?), json!(fixed));
+        assert_eq!(json!(build(&fixed)?.spread()?.0), json!(fixed));
         Ok(())
     }
 }
@@ -923,6 +1137,89 @@ mod sizing_tests {
                 .iter()
                 .all(|(_, b)| b.in_circle(&plan.limits, true))
         );
+        Ok(())
+    }
+    #[test]
+    fn edge_connector_on_a_round_board() -> Result<()> {
+        let edge = Bounds::courtyard(&root(
+            r#"(footprint "Edge" (fp_rect (start -5 -4)(end 5 5)(layer "F.CrtYd"))(fp_text user "PCB Edge" (at 0 4)))"#,
+        )?)?;
+        let at = |x: i64, y: i64, rotation| Placement {
+            reference: "J1".into(),
+            x_nm: x * MM,
+            y_nm: y * MM,
+            rotation,
+            edge: None,
+        };
+        let plan = |p: Option<Placement>| -> Result<Plan> {
+            let mut plan = Plan::new([[10 * MM, 80 * MM]; 2]);
+            plan.round = true;
+            plan.place("J1", 20, [0, 0], edge, p.as_ref())?;
+            Ok(plan)
+        };
+        // By itself it lands on the circle, not on the square around it.
+        let own = plan(None)?;
+        own.finish()?;
+        let r = 35. * MM as f64;
+        let (_, b) = own.actual[0];
+        let far = (b.lo[0] - 45 * MM).abs().max((b.hi[0] - 45 * MM).abs()) as f64;
+        assert!((b.hi[1] - 45 * MM) as f64 <= (r * r - far * far).sqrt() + 1.);
+        for (rotation, side) in [(0, "bottom"), (90, "right"), (180, "top"), (270, "left")] {
+            // In the middle of the board: refused, with the rule and a place that works.
+            let wrong = plan(Some(at(45, 45, rotation)))?;
+            let message = wrong.finish().unwrap_err().to_string();
+            assert!(message.contains(&format!("the {side} edge")), "{message}");
+            assert!(!message.contains("larger"), "{message}");
+            let (fixed, left_out) = wrong.spread()?;
+            assert!(left_out.is_empty());
+            let told = format!("x_nm {}, y_nm {}", fixed[0].x_nm, fixed[0].y_nm);
+            assert!(message.contains(&told), "{message} / {told}");
+            plan(Some(fixed[0].clone()))?.finish()?;
+        }
+        Ok(())
+    }
+    #[test]
+    fn new_parts_keep_clear_of_saved_ones() -> Result<()> {
+        let part = Bounds::courtyard(&root(
+            r#"(footprint "R" (fp_rect (start -2 -2)(end 2 2)(layer "F.CrtYd")))"#,
+        )?)?;
+        let hole = Bounds::occupied(&root(
+            r#"(footprint "H" (layer "F.Cu")(at 20 20 45)(fp_circle (center 0 0)(end 3 0)(layer "F.CrtYd")))"#,
+        )?)?
+        .unwrap();
+        let small = || {
+            let mut plan = Plan::new([[10 * MM, 30 * MM]; 2]);
+            plan.fixed.push(("H1".into(), hole));
+            plan
+        };
+        let names: Vec<_> = (1..=30).map(|i| format!("R{i}")).collect();
+        let mut plan = small();
+        let mut placed = 0;
+        for name in &names {
+            placed += usize::from(plan.place(name, 30, [0, 0], part, None)?.is_some());
+        }
+        // Some fit. The rest are named, and nothing lies on the hole or off the board.
+        plan.finish()?;
+        assert!(placed > 4 && placed + plan.left_out.len() == 30);
+        assert!(
+            plan.actual
+                .iter()
+                .all(|(_, b)| plan.free(*b) && !b.overlaps(hole))
+        );
+        // A stated position on the hole is refused by name, and spread moves the part.
+        let on = Placement {
+            reference: "R1".into(),
+            x_nm: 20 * MM,
+            y_nm: 20 * MM,
+            rotation: 0,
+            edge: None,
+        };
+        let mut plan = small();
+        plan.place("R1", 1, [0, 0], part, Some(&on))?;
+        assert!(plan.finish().unwrap_err().to_string().contains("R1 and H1"));
+        let (moved, left_out) = plan.spread()?;
+        assert!(left_out.is_empty());
+        assert_ne!([moved[0].x_nm, moved[0].y_nm], [on.x_nm, on.y_nm]);
         Ok(())
     }
     #[test]

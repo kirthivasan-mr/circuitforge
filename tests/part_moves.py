@@ -56,7 +56,7 @@ try:
     keep = tool("cf_draft", revision=rev, moves=[dict(move, tracks="keep")])
     assert keep["validation"]["unrouted"] == 1, keep["validation"]
     assert not keep["validation"]["allowed"], keep["validation"]
-    assert keep["blocked_by"], keep
+    assert keep["errors"], keep
 
     # Only the wrong item is replaced. Everything else comes from the refused draft.
     fixed = tool(

@@ -189,7 +189,7 @@ pub fn scene(s: &str) -> Result<Value> {
         s["pins"] = json!(pins);
     }
     Ok(
-        json!({"id":n.field("uuid"),"version":n.field("version"),"symbols":symbols,"wires":wires,"annotations":annotations,"defs":defs}),
+        json!({"id":n.field("uuid"),"version":n.field("version"),"paper":super::page::paper(&n),"symbols":symbols,"wires":wires,"annotations":annotations,"defs":defs}),
     )
 }
 /// Library symbols with pin offsets in sheet nm for each placement angle.
@@ -357,6 +357,70 @@ fn field_text(
     };
     let [a, b] = spots.map(|p| point([0, 1].map(|i| at[i] + (p[i] * 1e6).round() as i64)));
     Ok(([a?, b?], if quarter { 90 } else { 0 }, justify))
+}
+/// Boxes in millimetres around everything drawn on a sheet, with its text.
+pub(super) fn areas(s: &str) -> Result<Vec<[[f64; 2]; 2]>> {
+    let sheet = scene(s)?;
+    let list = |v: &Value, key: &str| v[key].as_array().cloned().unwrap_or_default();
+    let at = |v: &Value| [0, 1].map(|i| v[i].as_f64().unwrap_or(0.));
+    let around = |points: &[[f64; 2]]| {
+        let edge =
+            |i: usize, f: fn(f64, f64) -> f64, from: f64| points.iter().map(|p| p[i]).fold(from, f);
+        [
+            [0, 1].map(|i| edge(i, f64::min, f64::MAX)),
+            [0, 1].map(|i| edge(i, f64::max, f64::MIN)),
+        ]
+    };
+    // About the size KiCad draws: a letter is a little narrower than it is high.
+    let words = |v: &Value, turn: f64| {
+        let size = v["size"].as_f64().unwrap_or(1.27);
+        let text = v["text"].as_str().unwrap_or_default();
+        let long = text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size;
+        let has = |side: &str| list(v, "justify").iter().any(|j| j == side);
+        let (from, to) = match (has("left"), has("right")) {
+            (true, _) => (0., long),
+            (_, true) => (-long, 0.),
+            _ => (-long / 2., long / 2.),
+        };
+        let [x, y] = at(&v["xy"]);
+        let (sin, cos) = (v["angle"].as_f64().unwrap_or(0.) + turn)
+            .to_radians()
+            .sin_cos();
+        // Labels keep their reading direction, so take both ways along the line.
+        let ends = [from, to, -from, -to].map(|d| [x + d * cos, y - d * sin]);
+        around(&if text.is_empty() { [[x, y]; 4] } else { ends })
+    };
+    let mut out = vec![];
+    for s in list(&sheet, "symbols") {
+        let def = sheet["defs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|d| d["lib"] == s["lib"]);
+        let unit = s["unit"].as_f64().unwrap_or(1.) as u64;
+        out.push(
+            def.and_then(|d| extent(d, &s, unit))
+                .map_or_else(|| around(&[at(&s["xy"])]), |e| e.all),
+        );
+        let turn = s["angle"].as_f64().unwrap_or(0.);
+        out.extend(list(&s, "fields").iter().map(|f| words(f, turn)));
+    }
+    for w in list(&sheet, "wires") {
+        let points: Vec<_> = list(&w, "points").iter().map(at).collect();
+        if !points.is_empty() {
+            out.push(around(&points));
+        }
+    }
+    for a in list(&sheet, "annotations") {
+        let p = at(&a["xy"]);
+        out.push(if a["kind"] == "sheet" {
+            let size = at(&a["size"]);
+            around(&[p, [p[0] + size[0], p[1] + size[1]]])
+        } else {
+            words(&a, 0.)
+        });
+    }
+    Ok(out)
 }
 /// Symbols from `refs` whose body or pins lie on another symbol. Such a sheet
 /// passes ERC but is hard to read.

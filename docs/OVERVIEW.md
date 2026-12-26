@@ -1,6 +1,6 @@
 # CircuitForge | Project overview
 
-**Version:** 0.4.7 · **Stage:** Phase 3, active development · **Updated:** 26 December 2026
+**Version:** 0.4.9 · **Stage:** Phase 3, active development · **Updated:** 26 December 2026
 **Technology:** Rust engine, JavaScript and HTML Canvas workspace in a native WebView2 window, KiCad 10 command-line tools, MCP
 
 Engineers can review electrical warnings at their PCB locations and stage generic two- or four-layer fabrication rules with a proposed finish. CircuitForge checks courtyards on generated layouts, blocks undeclared isolated copper and flags missing BOM information. The warnings use geometry and naming heuristics. Check electrical behavior, package drawings, ratings and fabricator requirements separately. The earlier packaged releases remain unchanged.
@@ -26,10 +26,10 @@ A passing check does not establish electrical or manufacturing readiness.
 | Area | Working | Limits |
 |---|---|---|
 | PCB view | Pan, zoom, net highlighting, search, layer visibility, grid snapping | Some pad, text and zone geometry is approximate. The 3D tab shows the saved board. |
-| PCB editing | Move and quarter-turn eligible footprints. Flip them to the other side. Draw straight and 45° tracks on any copper layer with chosen width, snapping to pads and vias. Select, delete, drag and resize saved tracks and vias. | Up to 128 unlocked, ungrouped front or back footprints per draft. Tracks follow moved footprints, but not flipped ones. Dragging copper shows conflicts but does not avoid them. Curved, locked and grouped copper cannot be moved. The source draft API adds through vias and ground or power zones filled by KiCad. |
-| Schematic | Browse sheets. Place, move, rotate (90°), delete and revalue symbols. Draw and delete wires. | New parts go on the root sheet or a sheet used once directly below it. Nested and repeated sheets are limited. |
-| Library | 15 built-in symbols. Search project symbols and footprints. | Searches installed KiCad libraries (0.3.2). |
-| Schematic to PCB | Starter layout and linked updates in source | Only for an empty board and up to 200 parts with verified packages. Defaults group connected parts. Agents can set front footprint positions and rotations. Use Update PCB to preview changes on supported linked boards. |
+| PCB editing | Move and quarter-turn eligible footprints. Flip them to the other side. Draw straight and 45° tracks on any copper layer with chosen width, snapping to pads and vias. Select, delete, drag and resize saved tracks and vias. Select several parts with a box or Ctrl+A and move them in one step. | Up to 128 unlocked, ungrouped front or back footprints per draft. Tracks follow moved footprints, but not flipped ones. Dragging copper shows conflicts but does not avoid them. Curved, locked and grouped copper cannot be moved. The source draft API adds through vias and ground or power zones filled by KiCad. |
+| Schematic | Browse sheets. Place, move, rotate (90°), delete and revalue symbols. Draw and delete wires. Move, copy and delete several symbols together. | New parts go on the root sheet or a sheet used once directly below it. Nested and repeated sheets are limited. |
+| Library | 15 built-in symbols. Search project symbols and footprints. **Import part** adds downloaded KiCad files. | Searches installed KiCad libraries (0.3.2). |
+| Schematic to PCB | Starter layout and linked updates in source | Up to 200 parts with verified packages, on an empty board or added to one that has parts. Defaults group connected parts. The outline the user asked for is kept. Agents can set front footprint positions and rotations. Use Update PCB to preview changes on supported linked boards. |
 | History | Undo and redo across both views, one entry per gesture or chat turn | 100 entries. Pending drafts autosave with their history and are offered back after a crash or refresh. |
 
 ### Integrated AI chat
@@ -61,7 +61,7 @@ DRC and ERC run through KiCad 10.0.8 or a later 10.0 version, installed separate
 
 ## 3. Development build
 
-The 26 December 0.4.7 setup file includes everything in current source: the introduction, the command palette, the final board review with pictures, current and heat estimates, 3D viewing, hand-placed vias, track editing, tracks that follow parts, back-side parts, manufacturing output, through vias and zones, installed parts, package selection, linked PCB updates, shared wiring, recovery, pin labels, no-connect flags, repeated pads, edge connector placement and the native router. It runs in its own desktop window with an app icon, resizable panels and no console window. See the [handoff](CIRCUITFORGE-HANDOFF.md) for build paths and verification.
+The 26 December 0.4.9 setup file includes everything in current source: the introduction, the command palette, the final board review with pictures, current and heat estimates, 3D viewing, hand-placed vias, track editing, tracks that follow parts, back-side parts, manufacturing output, through vias and zones, installed parts, package selection, linked PCB updates, shared wiring, recovery, pin labels, no-connect flags, repeated pads, edge connector placement and the native router. It runs in its own desktop window with an app icon, resizable panels and no console window. See the [handoff](CIRCUITFORGE-HANDOFF.md) for build paths and verification.
 
 The in-process Rust engine routed the 35-footprint logger from 117 open connections to zero. KiCad reported four silkscreen warnings and zero errors. See [NATIVE-ROUTER.md](NATIVE-ROUTER.md) for the development launcher and test evidence.
 

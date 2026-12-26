@@ -1,0 +1,44 @@
+{
+  "board": {
+    "design_settings": {
+      "rule_severities": {
+        "courtyards_overlap": "error",
+        "malformed_courtyard": "error",
+        "missing_courtyard": "error"
+      },
+      "rules": {
+        "min_clearance": 0.2,
+        "min_through_hole_diameter": 0.3,
+        "min_track_width": 0.2,
+        "min_via_annular_width": 0.15,
+        "min_via_diameter": 0.6,
+        "solder_mask_min_width": 0.1
+      }
+    }
+  },
+  "circuitforge_fab_definition": {
+    "copper_layers": 2,
+    "finish": "Lead free HASL",
+    "id": "generic_2layer",
+    "name": "2 layers, generic",
+    "rules_mm": {
+      "min_clearance": 0.2,
+      "min_through_hole_diameter": 0.3,
+      "min_track_width": 0.2,
+      "min_via_annular_width": 0.15,
+      "min_via_diameter": 0.6,
+      "solder_mask_min_width": 0.1
+    },
+    "source": ""
+  },
+  "circuitforge_fab_profile": "generic_2layer",
+  "circuitforge_outline": {
+    "height_nm": 36000000,
+    "width_nm": 60000000
+  },
+  "circuitforge_surface_finish": "Lead free HASL",
+  "meta": {
+    "filename": "Button LED.kicad_pro",
+    "version": 1
+  }
+}

@@ -21,7 +21,7 @@ CircuitForge is in active development. Passing the checks does not prove that a 
 
 You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or a later 10.0 version](https://www.kicad.org/download/) with its standard libraries.
 
-1. Download `CircuitForge-Setup-0.4.7.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
+1. Download `CircuitForge-Setup-0.4.9.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
 2. Restart those agents.
 3. Open CircuitForge. The first time, a short introduction shows how it works and how agents connect. Then choose **New project** or **Open existing project**.
 
@@ -37,6 +37,16 @@ Click **Connect agents**, leave the ones you want ticked and click **Connect**. 
 Then ask your agent something like *"Build a USB-C powered LED circuit in CircuitForge and route it."* See the [agent guide](docs/PHASE2.md) for the tools.
 
 ## What is new
+
+**0.4.9**: your work is always saved, and designs stay on the KiCad sheet.
+
+- Saving never waits for a finished design. Errors and open connections are listed, and only the manufacturing ZIP needs a board without them.
+- A schematic stays inside its sheet, and the board of a new project lies in the middle of its own.
+- Agents can add parts to a board that already has some. They cannot change the outline you asked for without your word.
+- Click anywhere on a part to select it. Select several with a box or **Ctrl+A** and move them together.
+- The project reloads when its files change, and unsaved edits are kept.
+- **Import part** adds downloaded KiCad files. The start window has four example boards, and a tutorial leads to a first board.
+- A strip shows which step an agent is working on.
 
 **0.4.7**: parts that KiCad lacks, and round boards.
 
@@ -70,7 +80,8 @@ Then ask your agent something like *"Build a USB-C powered LED circuit in Circui
 - **Files.** Boards must be in KiCad 9 or 10 format to be edited. Older ones can be viewed, and the app can upgrade a copy.
 - **Export.** The manufacturing ZIP needs a board without DRC or ERC errors and without open connections. You are asked to confirm other findings first, such as overlapping silkscreen, a distant capacitor or a missing courtyard.
 - **Autorouter.** It uses a fixed 0.05 mm grid, up to 2,048 pads, and 2, 4, 6 or 8 copper layers. Very large boards are refused. It makes no blind or buried vias and no curved tracks. A pad it cannot reach is reported as missed.
-- **Starter layout.** Up to 200 parts on an empty board. Library parts need a verified package.
+- **Automatic placement.** Up to 200 parts, on an empty board or added to one that has parts. Library parts need a verified package.
+- **Several parts at once.** Net labels stay where they are when you move a group on the schematic. Parts on a PCB are copied and deleted in the schematic.
 - **Flipping.** Parts with dimensions, tables, images or custom pad stacks have to be flipped in KiCad. Tracks do not follow a flipped part.
 - **Tracks.** Dragging shows where copper gets too close, but does not avoid it. Curved tracks can only be deleted.
 - **Schematic.** New parts go on the root sheet or on a sheet used once directly below it. Deeper and repeated sheets have limited editing.

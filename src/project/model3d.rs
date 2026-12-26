@@ -156,21 +156,21 @@ fn save(dir: &Path, key: &str, glb: &Glb) -> Result<()> {
 }
 
 impl Project {
-    /// Export the saved board. The project is locked only while it is copied,
-    /// so other work continues during KiCad's export.
+    /// Export the saved board. Nothing is locked, so it also works while an agent's
+    /// draft is being checked. The digest shows whether a save got in between.
     pub fn glb(&self, revision: &str) -> Result<Glb> {
         // One export at a time. A repeated request waits, then reads the cache.
         static EXPORT: Mutex<()> = Mutex::new(());
         let _one = EXPORT.lock().unwrap_or_else(|e| e.into_inner());
         let t;
         {
-            let _guard = self.lock()?;
+            fs::create_dir_all(&self.store)?;
             t = tempfile::tempdir_in(&self.store)?;
             let base = t.path().join("base");
             fs::create_dir(&base)?;
             ensure!(
                 tree(&self.root, Some(&base))? == revision && tree(&base, None)? == revision,
-                "stale revision"
+                CHANGED
             );
         }
         let board = t.path().join("base").join(&self.name);

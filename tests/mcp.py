@@ -82,7 +82,7 @@ try:
         x["type"] == "unconnected_items" for x in test["validation"]["new_or_uncertain"]
     )
     args = dict(transaction=test["transaction"], digest=test["digest"])
-    assert "error" in call("transaction", action="commit", **args)
+    assert test["validation"]["can_save"]
     assert call("transaction", action="abort", **args)["aborted"]
 finally:
     proc.stdin.close()

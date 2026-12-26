@@ -1,0 +1,238 @@
+(kicad_sch
+	(version 20260306)
+	(generator "eeschema")
+	(generator_version "10.0")
+	(uuid "df752263-21a4-4318-b36a-5e0d1e018f60")
+	(paper "A4") (title_block (title "Button LED"))
+	(lib_symbols
+(symbol "CircuitForge:Battery"
+  (pin_names (offset 0.4) (hide yes)) (in_bom yes) (on_board yes)
+  (property "Reference" "BT" (at 0 4 0) (effects (font (size 1 1))))
+  (property "Value" "3V" (at 0 -4 0) (effects (font (size 1 1))))
+  (symbol "Battery_1_1"
+   (polyline (pts (xy -2.54 0) (xy -0.65 0)) (stroke (width 0.25) (type default)) (fill (type none)))(polyline (pts (xy 0.65 0) (xy 2.54 0)) (stroke (width 0.25) (type default)) (fill (type none)))(polyline (pts (xy -0.65 -2.1) (xy -0.65 2.1)) (stroke (width 0.25) (type default)) (fill (type none)))(polyline (pts (xy 0.65 -1) (xy 0.65 1)) (stroke (width 0.25) (type default)) (fill (type none)))(polyline (pts (xy -2 1.35) (xy -1.1 1.35)) (stroke (width 0.25) (type default)) (fill (type none)))(polyline (pts (xy -1.55 0.9) (xy -1.55 1.8)) (stroke (width 0.25) (type default)) (fill (type none)))
+   (pin passive line (at -5.08 0 0) (length 2.54) (name "+" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))
+   (pin passive line (at 5.08 0 180) (length 2.54) (name "-" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1)))))
+  )
+ )
+(symbol "Switch:SW_Push"
+(pin_numbers
+			(hide yes)
+		)
+(pin_names
+			(offset 1.016)
+			(hide yes)
+		)
+(exclude_from_sim no)
+(in_bom yes)
+(on_board yes)
+(in_pos_files yes)
+(duplicate_pin_numbers_are_jumpers no)
+(property "Reference" "SW"
+			(at 1.27 2.54 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+(property "Value" "SW_Push"
+			(at 0 -1.524 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+(property "Footprint" ""
+			(at 0 5.08 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+(property "Datasheet" ""
+			(at 0 5.08 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+(property "Description" "Push button switch, generic, two pins"
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+(property "ki_keywords" "switch normally-open pushbutton push-button"
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+(symbol "SW_Push_0_1"
+			(circle
+				(center -2.032 0)
+				(radius 0.508)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts
+					(xy 0 1.27) (xy 0 3.048)
+				)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(circle
+				(center 2.032 0)
+				(radius 0.508)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(polyline
+				(pts
+					(xy 2.54 1.27) (xy -2.54 1.27)
+				)
+				(stroke
+					(width 0)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(pin passive line
+				(at -5.08 0 0)
+				(length 2.54)
+				(name "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+			(pin passive line
+				(at 5.08 0 180)
+				(length 2.54)
+				(name "2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+(embedded_fonts no))
+(symbol "CircuitForge:Resistor"
+  (pin_names (offset 0.4) (hide yes)) (in_bom yes) (on_board yes)
+  (property "Reference" "R" (at 0 4 0) (effects (font (size 1 1))))
+  (property "Value" "10k" (at 0 -4 0) (effects (font (size 1 1))))
+  (symbol "Resistor_1_1"
+   (rectangle (start -2.54 1.016) (end 2.54 -1.016) (stroke (width 0.25) (type default)) (fill (type background)))
+   (pin passive line (at -5.08 0 0) (length 2.54) (name "1" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))
+   (pin passive line (at 5.08 0 180) (length 2.54) (name "2" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1)))))
+  )
+ )
+(symbol "CircuitForge:LED"
+  (pin_names (offset 0.4) (hide yes)) (in_bom yes) (on_board yes)
+  (property "Reference" "D" (at 0 4 0) (effects (font (size 1 1))))
+  (property "Value" "Red" (at 0 -4 0) (effects (font (size 1 1))))
+  (symbol "LED_1_1"
+   (polyline (pts (xy -2.54 0) (xy 2.54 0)) (stroke (width 0.25) (type default)) (fill (type none)))(polyline (pts (xy -1.27 1.7) (xy -1.27 -1.7)) (stroke (width 0.25) (type default)) (fill (type none)))(polyline (pts (xy 1.27 1.7) (xy -1.27 0) (xy 1.27 -1.7) (xy 1.27 1.7)) (stroke (width 0.25) (type default)) (fill (type none)))(polyline (pts (xy -0.55 1.25) (xy -1.5 2.35) (xy -0.9 2.25)) (stroke (width 0.25) (type default)) (fill (type none)))(polyline (pts (xy 0.35 1.25) (xy -0.6 2.35) (xy 0.0 2.25)) (stroke (width 0.25) (type default)) (fill (type none)))
+   (pin passive line (at -5.08 0 0) (length 2.54) (name "K" (effects (font (size 1 1)))) (number "1" (effects (font (size 1 1)))))
+   (pin passive line (at 5.08 0 180) (length 2.54) (name "A" (effects (font (size 1 1)))) (number "2" (effects (font (size 1 1)))))
+  )
+ ))
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+
+ (symbol (lib_id "CircuitForge:Battery") (at 50.800000 76.200000 270) (unit 1) (in_bom yes) (on_board yes) (uuid "4f5c4236-e706-43c0-b5ec-4750e6340097")
+ (property "Reference" "BT1" (at 54.170000 75.311000 90) (effects (font (size 1 1)) (justify left)))
+ (property "Value" "3V" (at 54.170000 77.089000 90) (effects (font (size 1 1)) (justify left)))
+ (property "Footprint" "Battery:BatteryHolder_Keystone_103_1x20mm" (at 50.800000 76.200000 0) (effects (font (size 1 1)) (hide yes)))
+  (property "MPN" "103" (at 50.800000 76.200000 0) (effects (font (size 1 1)) (hide yes))) (property "Manufacturer" "Keystone" (at 50.800000 76.200000 0) (effects (font (size 1 1)) (hide yes))) (pin "1" (uuid "edc05642-f2b2-4342-9531-9597c6e6b1b3"))(pin "2" (uuid "88d528a5-e16f-4c5b-95bc-75fc1b82503e"))
+ (instances (project "Button LED" (path "/df752263-21a4-4318-b36a-5e0d1e018f60" (reference "BT1") (unit 1)))))
+ (symbol (lib_id "Switch:SW_Push") (at 63.500000 63.500000 0) (unit 1) (in_bom yes) (on_board yes) (uuid "bd6f49e7-03ae-4749-b65a-94ad3c5b2a41")
+ (property "Reference" "SW1" (at 63.500000 59.182000 0) (effects (font (size 1 1))))
+ (property "Value" "Push" (at 63.500000 65.278000 0) (effects (font (size 1 1))))
+ (property "Footprint" "Button_Switch_THT:SW_PUSH_6mm" (at 63.500000 63.500000 0) (effects (font (size 1 1)) (hide yes)))
+  (pin "1" (uuid "f00e6540-32e5-4d22-a2b9-40bfd1813013"))(pin "2" (uuid "5ab5027d-d244-44a3-b4c0-eb7fd6778ed7"))
+ (instances (project "Button LED" (path "/df752263-21a4-4318-b36a-5e0d1e018f60" (reference "SW1") (unit 1)))))
+ (symbol (lib_id "CircuitForge:Resistor") (at 81.280000 63.500000 0) (unit 1) (in_bom yes) (on_board yes) (uuid "e5299e09-6b3f-4345-986e-fde779c0de76")
+ (property "Reference" "R1" (at 81.280000 61.214000 0) (effects (font (size 1 1))))
+ (property "Value" "330" (at 81.280000 65.786000 0) (effects (font (size 1 1))))
+ (property "Footprint" "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal" (at 81.280000 63.500000 0) (effects (font (size 1 1)) (hide yes)))
+  (property "Power" "250mW" (at 81.280000 63.500000 0) (effects (font (size 1 1)) (hide yes))) (property "Tolerance" "5%" (at 81.280000 63.500000 0) (effects (font (size 1 1)) (hide yes))) (pin "1" (uuid "58e1d092-baa3-4987-bf07-a6f1f1583ba3"))(pin "2" (uuid "47f8fd33-ecac-4c5b-8b77-987d747fd97b"))
+ (instances (project "Button LED" (path "/df752263-21a4-4318-b36a-5e0d1e018f60" (reference "R1") (unit 1)))))
+ (symbol (lib_id "CircuitForge:LED") (at 93.980000 76.200000 90) (unit 1) (in_bom yes) (on_board yes) (uuid "e2c05f84-5bc1-4904-8c21-56bafee2bd2f")
+ (property "Reference" "D1" (at 96.950000 75.311000 90) (effects (font (size 1 1)) (justify right)))
+ (property "Value" "Red" (at 96.950000 77.089000 90) (effects (font (size 1 1)) (justify right)))
+ (property "Footprint" "LED_THT:LED_D5.0mm" (at 93.980000 76.200000 0) (effects (font (size 1 1)) (hide yes)))
+  (pin "1" (uuid "faa8ce31-2d78-48dd-a9a7-56bc52ae91e0"))(pin "2" (uuid "b1035f69-e4c3-4c95-b0bb-5d0df6aa82f7"))
+ (instances (project "Button LED" (path "/df752263-21a4-4318-b36a-5e0d1e018f60" (reference "D1") (unit 1)))))
+ (wire (pts (xy 50.800000 71.120000) (xy 50.800000 63.500000)) (stroke (width 0) (type default)) (uuid "d0a137ab-1706-400e-a0bc-51a51ef39794"))
+ (wire (pts (xy 50.800000 63.500000) (xy 58.420000 63.500000)) (stroke (width 0) (type default)) (uuid "daef375f-9c04-43dd-b3c8-d4169a2ed60e"))
+ (wire (pts (xy 68.580000 63.500000) (xy 76.200000 63.500000)) (stroke (width 0) (type default)) (uuid "de78b7f9-0dc4-4046-9604-6ba773103cd4"))
+ (wire (pts (xy 86.360000 63.500000) (xy 93.980000 63.500000)) (stroke (width 0) (type default)) (uuid "32b22b59-4a37-4f9d-b142-bd367f4b1375"))
+ (wire (pts (xy 93.980000 63.500000) (xy 93.980000 71.120000)) (stroke (width 0) (type default)) (uuid "2e07fa06-44cf-409a-bd87-c0a8200f877d"))
+ (wire (pts (xy 93.980000 81.280000) (xy 93.980000 88.900000)) (stroke (width 0) (type default)) (uuid "4cb413c4-79ff-448d-b7a3-46ffda9bac2f"))
+ (wire (pts (xy 93.980000 88.900000) (xy 50.800000 88.900000)) (stroke (width 0) (type default)) (uuid "9863ac3b-3a6b-4f9c-b21d-db0fbdd32a3f"))
+ (wire (pts (xy 50.800000 88.900000) (xy 50.800000 81.280000)) (stroke (width 0) (type default)) (uuid "06d8f8a1-5d73-4462-9855-d0c6aad3b37b")))

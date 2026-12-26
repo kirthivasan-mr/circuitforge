@@ -1709,6 +1709,44 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
   pointer-events: auto;
   padding: 3px 10px;
 }
+#diskBadge {
+  position: absolute;
+  bottom: 52px;
+  left: 50%;
+  z-index: 3;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: #1f1f1ff2;
+  border: 1px solid #fdbf69;
+  box-shadow: 0 6px 24px #0008;
+}
+#diskBadge span {
+  color: var(--muted);
+}
+#diskBadge button {
+  white-space: nowrap;
+}
+#viewProblem {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  transform: translate(-50%, -50%);
+  max-width: min(440px, calc(100% - 32px));
+  padding: 20px 24px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  text-align: center;
+}
+#viewProblem p {
+  margin: 8px 0 16px;
+  color: var(--muted);
+}
 #followBadge.waiting .pulse {
   animation: none;
   background: var(--muted);
@@ -1739,3 +1777,217 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
   padding-left: 10px;
   border-left: 2px solid var(--accent);
 }
+
+/* Agent steps */
+/* Clicks and drags go through to the canvas, except on a blocked reason. */
+#agentSteps {
+  position: absolute;
+  top: 50px;
+  left: 12px;
+  z-index: 1;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+#agentSteps[hidden] {
+  display: none;
+}
+#agentSteps ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  width: max-content;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 12px;
+  list-style: none;
+  border-radius: 12px;
+  background: #1f1f1fe6;
+  border: 1px solid var(--line);
+}
+#agentSteps .step {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#agentSteps .step i {
+  font-style: normal;
+  font-weight: 700;
+}
+#agentSteps .step small {
+  color: var(--muted);
+}
+#agentSteps .done i {
+  color: var(--good);
+}
+#agentSteps .current {
+  color: var(--text);
+  font-weight: 600;
+}
+#agentSteps .current i {
+  color: var(--accent-text);
+}
+#agentSteps .blocked {
+  color: var(--danger);
+  font-weight: 600;
+}
+.stepWord {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#agentSteps .stop {
+  position: relative;
+  width: max-content;
+  max-width: min(460px, 100%);
+  margin-top: 4px;
+}
+#agentSteps .stop button {
+  display: block;
+  max-width: 100%;
+  padding: 4px 12px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--danger);
+  background: #1f1f1fe6;
+  border: 1px solid var(--danger);
+  border-radius: 12px;
+  pointer-events: auto;
+}
+#agentSteps .stop ul {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  width: max-content;
+  max-width: 460px;
+  max-height: 40vh;
+  margin: 0;
+  padding: 8px 12px 8px 26px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 24px #0008;
+  pointer-events: auto;
+}
+#agentSteps .stop:hover ul,
+#agentSteps .stop:focus-within ul {
+  display: block;
+}
+
+/* End of agent steps */
+
+/* Import part */
+#importDlg { width: min(560px, 94vw); }
+#importForm { display: block; }
+#importForm .importRow { display: grid; grid-template-columns: 130px 1fr auto; gap: 8px; align-items: center; margin: 8px 0; }
+#importForm .importRow button { width: auto; margin: 0; }
+#importForm input,
+#importReport select { min-width: 0; padding: 6px 8px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
+#importReport label { display: grid; grid-template-columns: 130px 1fr; gap: 8px; align-items: center; margin: 8px 0; }
+#importReport p { margin: 8px 0; }
+#importReport p.bad { color: var(--danger); }
+#importReport p.good { color: var(--good); }
+.importPins { max-height: 200px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 6px; }
+.importPins table { width: 100%; border-collapse: collapse; }
+.importPins th,
+.importPins td { padding: 4px 10px; text-align: left; border-bottom: 1px solid var(--line-soft); }
+.importPins th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 500; }
+
+/* End of import part */
+
+/* Tutorial and examples */
+#exampleList {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 8px 0 16px;
+}
+#exampleList button {
+  height: auto;
+  margin: 0;
+  padding: 10px 12px;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 2px;
+  text-align: left;
+  white-space: normal;
+  background: var(--raised);
+}
+#exampleList button:hover {
+  background: #444;
+}
+#exampleList b {
+  font-weight: 600;
+}
+#exampleList small {
+  margin: 0;
+}
+.coach {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 10px 14px;
+  background: var(--raised);
+  border-bottom: 1px solid var(--line);
+}
+.coach[hidden] {
+  display: none;
+}
+/* The 3D view hides the other bars. The tutorial stays. */
+main.viewing article > #coach:not([hidden], #viewer) {
+  display: flex;
+}
+.coach > small {
+  margin: 1px 0 0;
+  white-space: nowrap;
+  color: var(--accent-text);
+}
+.coachText {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  line-height: 1.45;
+}
+.coachText b {
+  font-weight: 600;
+}
+.coachText ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin: 3px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.coachText li::before {
+  content: '○ ';
+  color: var(--muted);
+}
+.coachText li.done::before {
+  content: '✓ ';
+  color: var(--accent-text);
+}
+.coach button {
+  margin: 0;
+}
+#welcomeTutorial {
+  height: 36px;
+  margin: 10px 0 0;
+  padding: 0 16px;
+  background: var(--raised);
+}
+
+/* End of tutorial and examples */

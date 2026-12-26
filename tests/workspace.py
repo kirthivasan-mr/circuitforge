@@ -61,7 +61,7 @@ try:
         wait()
         print(page.locator('#result').inner_text(),flush=True)
         assert page.evaluate('!preview.validation.allowed && preview.validation.baseline_errors>0')
-        expect(page.locator('#save')).to_be_disabled()
+        expect(page.locator('#save')).to_be_enabled()
         click('undo')
         click('open')
         page.locator('#path').fill(str(probe.with_suffix('.kicad_pro')))
@@ -89,13 +89,14 @@ try:
         moved=original[0].replace(b'(at 20 28)',b'(at 30.000000 28)')
         assert probe.read_bytes()==moved and not list(root.glob('*.cf-export-*'))
         expect(page.locator('#x')).to_have_value('30')
+        # Errors are listed before saving, and the draft can be dropped.
         loosen()
-        click('save')
+        click('issues')
         wait()
         assert probe.read_bytes()==moved
-        expect(page.locator('#save')).to_be_disabled()
+        expect(page.locator('#save')).to_be_enabled()
         assert 'Missing connection' in page.locator('#events').inner_text()
-        grab('blocked')
+        grab('errors')
         click('undo')
         page.locator('#filter').fill('TP3')
         page.locator('#list button').first.click()
@@ -105,9 +106,9 @@ try:
         click('issues')
         wait()
         assert page.evaluate('edits().length===2 && !preview.validation.allowed')
-        print('PASS batch draft blocked as a unit')
+        print('PASS batch draft checked as a unit')
         assert (probe.read_bytes(),tiny.read_bytes())==(moved,original[1]) and not errors,errors
-        print('PASS: Tiny Tapeout, layers, search, net, Probe DRC, drag, undo/redo, in-place save, blocked disconnection, untouched original')
+        print('PASS: Tiny Tapeout, layers, search, net, Probe DRC, drag, undo/redo, in-place save, listed disconnection, untouched original')
         browser.close()
 finally:
     server.terminate()

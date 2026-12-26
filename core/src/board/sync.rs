@@ -14,11 +14,16 @@ fn path<'a>(f: &Node<'a>) -> Result<&'a str> {
         .field("path")
         .strip_prefix('/')
         .context("missing sheet link")?;
+    // The sheets above the symbol come first: /sheet/symbol.
     ensure!(
-        id.len() == 36 && id.bytes().all(|c| c == b'-' || c.is_ascii_hexdigit()),
-        "only direct root symbol links supported"
+        id.split('/')
+            .all(|id| id.len() == 36 && id.bytes().all(|c| c == b'-' || c.is_ascii_hexdigit())),
+        "unsupported schematic link on a footprint"
     );
     Ok(id)
+}
+fn symbol(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 fn protected(board: &Node, f: &Node) -> bool {
     locked(f)
@@ -86,6 +91,15 @@ pub fn synchronize(
     generated: &str,
     remove: &BTreeSet<String>,
 ) -> Result<(String, Value)> {
+    merge(pcb, generated, remove, true)
+}
+/// `linked_only` refuses a board without any footprint that belongs to the schematic.
+pub(super) fn merge(
+    pcb: &str,
+    generated: &str,
+    remove: &BTreeSet<String>,
+    linked_only: bool,
+) -> Result<(String, Value)> {
     let board = root(pcb)?;
     ensure!(
         board.tag() == "kicad_pcb" && matches!(board.field("version"), "20241229" | "20260206"),
@@ -109,7 +123,10 @@ pub fn synchronize(
             )
         }
     }
-    ensure!(!old.is_empty(), "no linked footprints on this board");
+    ensure!(
+        !linked_only || !old.is_empty(),
+        "no linked footprints on this board"
+    );
     let donor = root(generated)?;
     let mut poses = vec![];
     let mut linked = 0;
@@ -120,7 +137,10 @@ pub fn synchronize(
                 property(existing, "Reference") == property(f, "Reference"),
                 "reference mismatch on linked footprint"
             );
-            let (xy, turns) = pose(existing)?;
+            // A part at another angle stays as it is unless its package changes.
+            let Ok((xy, turns)) = pose(existing) else {
+                continue;
+            };
             if (xy, turns) != pose(f)? {
                 poses.push((f.field("uuid"), xy, turns))
             }
@@ -132,7 +152,7 @@ pub fn synchronize(
             );
         }
     }
-    ensure!(linked > 0, "no matching schematic UUIDs");
+    ensure!(!linked_only || linked > 0, "no matching schematic UUIDs");
     let positioned = edit::edit_pcb(generated, &poses, &[], &[], || {
         anyhow::bail!("unexpected UUID allocation")
     })?;
@@ -262,10 +282,10 @@ pub fn synchronize(
             extra.push_str(&edit::apply(f.s, local)?);
             "add"
         };
-        diff.push(json!({"action":action,"symbol_id":id,"reference":reference,"before":before,"after":after,"nets_changed":nets_changed,"xy_nm":pose(f)?.0,"rotation":u16::from(pose(f)?.1)*90}));
+        diff.push(json!({"action":action,"symbol_id":symbol(id),"reference":reference,"before":before,"after":after,"nets_changed":nets_changed,"xy_nm":pose(f)?.0,"rotation":u16::from(pose(f)?.1)*90}));
     }
     for (id, prev) in old {
-        if !remove.contains(id) {
+        if !remove.contains(symbol(id)) {
             continue;
         }
         ensure!(
@@ -273,7 +293,7 @@ pub fn synchronize(
             "cannot remove protected footprint"
         );
         patches.push((prev.r.clone(), String::new()));
-        diff.push(json!({"action":"remove","symbol_id":id,"reference":property(prev,"Reference"),"before":summary(prev)}));
+        diff.push(json!({"action":"remove","symbol_id":symbol(id),"reference":property(prev,"Reference"),"before":summary(prev)}));
     }
     let end = board.r.end - 1;
     patches.push((end..end, extra));

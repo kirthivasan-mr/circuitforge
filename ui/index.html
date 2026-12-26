@@ -98,8 +98,8 @@
           <button id="delete" data-i="trash" title="Delete selection (Delete)" hidden></button>
         </div>
         <div class="tools">
-          <button id="select" data-i="cursor" class="on" title="Select and move (V)">Select</button
-          ><button id="pan" data-i="hand" title="Pan (H)">Pan</button><i></i>
+          <button id="select" data-i="cursor" class="on" title="Select and move (V). Drag an empty place to select several, Ctrl+click to add one, Ctrl+A for all">Select</button
+          ><button id="pan" data-i="hand" title="Pan (H). The middle mouse button pans with any tool">Pan</button><i></i>
           <button id="undo" data-i="undo" title="Undo (Ctrl+Z)" disabled></button
           ><button id="redo" data-i="redo" title="Redo (Ctrl+Y)" disabled></button><i></i>
           <span data-i="grid"></span
@@ -117,6 +117,7 @@
         </div>
         <div id="viewer" class="grow" hidden>
           <div id="space"></div>
+          <div id="viewProblem" role="alert" hidden><b>The 3D view could not be shown</b><p id="viewWhy"></p><button id="viewAgain">Try again</button></div>
           <div class="viewbar">
             <span id="viewStatus" role="status"></span>
             <div class="grow"></div>
@@ -133,6 +134,7 @@
           <div id="hint"></div>
           <button id="stopCheck" hidden title="Stop the KiCad check. Nothing is saved.">Cancel</button>
           <div id="followBadge" hidden><span class="pulse"></span><b id="followTitle">Agent working</b><span id="followState"></span><button id="followEnd" hidden title="Leave the agent's draft and edit the saved project">Show saved project</button></div>
+          <div id="diskBadge" role="status" hidden><b>The project files changed</b><span id="diskText"></span><button id="diskReload">Reload project</button></div>
           <div class="axes"><b>Y</b><span>X</span></div>
           <div id="scale"></div>
         </div>
@@ -298,6 +300,11 @@
         <label>Create it in this folder<span><input id="projectParent" required /><button type="button" id="browseParent">Browse…</button></span></label>
         <button class="primary">Create project</button>
       </form>
+      <!-- examples -->
+      <section id="examples" hidden>
+        <div class="cap">Or start from an example. It opens as your own copy.</div>
+        <div id="exampleList"></div>
+      </section>
       <form id="loadpath">
         <input id="path" placeholder="Or paste the path of a project file" aria-label="Path of a project, board or schematic" /><button>Open</button>
       </form>
@@ -368,6 +375,7 @@
       <div class="tabs">
         <button id="builtins" class="active">Built-ins</button><button id="kicadLib">KiCad</button><button id="used">Project</button
         ><button id="footprints">Board</button><button id="installedPackages">Footprints</button><button id="showBom">Draft BOM</button>
+        <button id="importPart" title="Add a downloaded symbol and footprint to this project">Import part…</button>
       </div>
       <div id="libraryFilters">
           <select id="valueKind" aria-label="Value kind"><option value="">All kinds</option><option>resistance</option><option>capacitance</option><option>inductance</option><option>frequency</option><option>voltage</option><option>current</option><option>text</option></select>

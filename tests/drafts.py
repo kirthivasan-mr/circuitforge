@@ -120,12 +120,20 @@ try:
         wait_for(lambda: saved(), "draft after redo")
         close(server, browser)
 
-        # 3. The project changes on disk: the draft is stale and never merged.
-        (project / "notes.txt").write_text("changed outside CircuitForge\n")
+        # 3. A new file that is not part of the design does not touch the draft.
+        (project / "notes.txt").write_text("added outside CircuitForge\n")
+        server, browser, page, asked = session(pw, True)
+        until(page, "routes.length===1 && " + r1 + ".value==='47k'")
+        assert len(asked) == 1 and "Restore" in asked[0], asked
+        close(server, browser)
+        # The design changes on disk: the draft is stale and never merged.
+        rules = next(project.glob("*.kicad_pcb")).with_suffix(".kicad_dru")
+        assert not rules.exists()
+        rules.write_text("(version 1)\n")
         server, browser, page, asked = session(pw, False)
         until(
             page,
-            "recovering===true && document.querySelector('#events').textContent.includes('stale')",
+            "recovering===true && document.querySelector('#events').textContent.includes('outdated')",
         )
         assert len(asked) == 1 and "cannot be restored" in asked[0], asked
         assert page.evaluate("!pendingCount() && " + r1 + ".value!=='47k'")
@@ -150,6 +158,7 @@ try:
 
     after = {f.name: f.read_bytes() for f in project.iterdir() if f.is_file()}
     after.pop("notes.txt")
+    after.pop(rules.name)
     assert {k: v for k, v in after.items() if not k.endswith(".kicad_prl")} == {
         k: v for k, v in before.items() if not k.endswith(".kicad_prl")
     }, "project files changed"

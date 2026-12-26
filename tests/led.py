@@ -128,7 +128,7 @@ try:
         board.read_bytes(),
     )
     fab = tool("cf_manufacture", revision=done["digest"])
-    assert "stale revision" in tool("cf_manufacture", revision=good["digest"])["error"]
+    assert "files changed" in tool("cf_manufacture", revision=good["digest"])["error"]
     assert fab["validation"]["unrouted"] == 0 and not fab["validation"]["polarity"]
     verify(Path(fab["output"]), fab["sha256"])
     with zipfile.ZipFile(fab["output"]) as archive:

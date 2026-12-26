@@ -53,6 +53,31 @@ pub fn allow_unrouted(v: &mut Value) {
         v["routing"] = json!("not routed");
     }
 }
+/// Accept the open connections of parts that were just added to a board. A
+/// connection between two parts that were there before still blocks.
+pub fn allow_new_parts(v: &mut Value, added: &[&str]) {
+    let Some(new) = v["new_or_uncertain"].as_array_mut() else {
+        return;
+    };
+    let before = new.len();
+    new.retain(|f| {
+        let on_new = f["items"].as_array().into_iter().flatten().any(|i| {
+            i["description"].as_str().is_some_and(|d| {
+                added
+                    .iter()
+                    .any(|r| d.ends_with(&format!(" of {r}")) || d.contains(&format!(" of {r} ")))
+            })
+        });
+        !(f["type"] == "unconnected_items" && on_new)
+    });
+    if new.len() == before {
+        return;
+    }
+    if new.is_empty() {
+        v["allowed"] = json!(true);
+    }
+    v["routing"] = json!("not routed");
+}
 pub fn compare(a: &Value, b: &Value) -> Result<Value> {
     compare_reports(a, b, false)
 }
@@ -166,9 +191,16 @@ fn compare_reports(a: &Value, b: &Value, erc: bool) -> Result<Value> {
         .collect();
     // Unrouted connections in the candidate, reported explicitly so "routed"
     // is never inferred from an error count.
+    // Every error of the candidate, also those that were there before.
+    let errors = lists
+        .iter()
+        .filter(|k| **k != "unconnected_items")
+        .flat_map(|k| b[k].as_array().unwrap())
+        .filter(|v| v["severity"] == "error")
+        .count();
     let unrouted = (!erc).then(|| b["unconnected_items"].as_array().map_or(0, |a| a.len()));
     Ok(
-        json!({"unrouted":unrouted,"findings":findings,"allowed":added.is_empty(),"baseline_errors":baseline,"unchanged_errors":remaining.len(),"candidate_warnings_or_exclusions":warnings,"new_or_uncertain":added,"ignored_checks":b["ignored_checks"],"kicad":b["kicad_version"]}),
+        json!({"unrouted":unrouted,"errors":errors,"findings":findings,"allowed":added.is_empty(),"baseline_errors":baseline,"unchanged_errors":remaining.len(),"candidate_warnings_or_exclusions":warnings,"new_or_uncertain":added,"ignored_checks":b["ignored_checks"],"kicad":b["kicad_version"]}),
     )
 }
 
@@ -209,6 +241,18 @@ mod tests {
         allow_unrouted(&mut v);
         assert_eq!(v["allowed"], false);
         assert_eq!(v["new_or_uncertain"].as_array().unwrap().len(), 1);
+        Ok(())
+    }
+    #[test]
+    fn only_new_parts_may_stay_open_on_a_saved_board() -> Result<()> {
+        // The findings name R1. R10 must not count as R1.
+        let after = report(&[("GND", "1")]);
+        for (added, allowed) in [(vec!["R1"], true), (vec!["R10", "C1"], false)] {
+            let mut v = compare(&report(&[]), &after)?;
+            allow_new_parts(&mut v, &added);
+            assert_eq!(v["allowed"], allowed);
+            assert_eq!(v["routing"] == "not routed", allowed);
+        }
         Ok(())
     }
 }

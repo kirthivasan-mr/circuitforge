@@ -20,7 +20,7 @@ args=dict(transaction=tx,digest=preview['digest'],action='commit')
 rules=src/'Probe.kicad_dru'
 saved=rules.read_bytes()
 subprocess.run([sys.executable,'-c',"import sys;open(sys.argv[1],'ab').write(b'\\n')",rules],check=True)
-assert 'stale' in run('transaction',2,**args)['error']
+assert 'files changed' in run('transaction',2,**args)['error']
 rules.write_bytes(saved)
 candidate=state/'candidate'/board.name
 good=candidate.read_bytes()
@@ -31,7 +31,7 @@ assert not list(root.glob('*.cf-export-*'))
 collision=root/('Probe.cf-export-'+tx[:16])
 collision.mkdir()
 (collision/'keep').write_text('existing')
-assert 'conflict' in run('transaction',2,**args)['error']
+assert 'in the way' in run('transaction',2,**args)['error']
 assert (collision/'keep').read_text()=='existing'
 collision.rename(root/'unrelated')
 out=Path(run('transaction',**args)['output'])

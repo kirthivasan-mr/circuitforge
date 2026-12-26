@@ -32,10 +32,10 @@ impl Project {
         let mut data: Value = serde_json::from_slice(&bytes)?;
         ensure!(
             data["board"] == json!(self.path()),
-            "different preview project"
+            "This preview belongs to another project"
         );
         let mut model = self.scene()?;
-        ensure!(data["revision"] == model["revision"], "stale display frame");
+        ensure!(data["revision"] == model["revision"], CHANGED);
         for key in [
             "scene",
             "footprints",
@@ -71,6 +71,7 @@ impl Project {
                 .as_millis() as u64;
             event["t"] = json!(ms);
             event["board"] = json!(self.path());
+            event["session"] = json!(session());
             let mut line = serde_json::to_vec(&event)?;
             line.push(b'\n');
             // One write per line on an append handle keeps lines whole for readers.
@@ -117,12 +118,12 @@ impl Project {
         let bytes = fs::read(dir.join("ticket.json"))?;
         ensure!(
             hash(&bytes) == tx && !dir.join("aborted").exists(),
-            "expired or modified draft"
+            "This draft is no longer available"
         );
         let ticket: Value = serde_json::from_slice(&bytes)?;
         ensure!(
             ticket["project"] == json!(self.root) && ticket["board"] == self.name,
-            "different project"
+            "This draft belongs to another project"
         );
         let root = dir.join("candidate");
         ensure!(
@@ -135,11 +136,50 @@ impl Project {
             store: self.store.clone(),
         };
         let mut scene = view.scene()?;
-        ensure!(scene["revision"] == ticket["digest"], "candidate changed");
+        ensure!(
+            scene["revision"] == ticket["digest"],
+            "This draft was changed on disk. Run the checks again"
+        );
         scene["validation"] = ticket["validation"].clone();
         scene["follow"] = json!("draft");
         Ok(scene)
     }
+}
+
+/// Tells one run of an agent's server from the next, for the progress display.
+fn session() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let start = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        format!("{}-{start}", std::process::id())
+    })
+}
+/// Findings of a review or export in short sentences.
+fn findings(v: &Value) -> Vec<String> {
+    const MOST: usize = 8;
+    let all = v.as_array().map_or(&[][..], Vec::as_slice);
+    let mut out: Vec<String> = all
+        .iter()
+        .take(MOST)
+        .map(|f| {
+            let text = ["message", "description", "error", "kind", "type"]
+                .iter()
+                .find_map(|k| f[*k].as_str())
+                .unwrap_or("finding");
+            match f["reference"].as_str() {
+                Some(r) if !text.contains(r) => format!("{r}: {text}"),
+                // Only a bare kind, such as copper_edge_clearance, has no spaces.
+                _ if !text.contains(' ') => text.replace('_', " "),
+                _ => text.to_owned(),
+            }
+        })
+        .collect();
+    if all.len() > MOST {
+        out.push(format!("and {} more", all.len() - MOST));
+    }
+    out
 }
 
 /// Why a draft cannot be saved, in short sentences.
@@ -204,6 +244,7 @@ pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
     let v = &data["validation"];
     if v.is_object() {
         e["allowed"] = v["allowed"].clone();
+        e["can_save"] = v["can_save"].clone();
         e["unrouted"] = v["unrouted"].clone();
         e["routing"] = v["routing"].clone();
         e["silk"] = v["silk_overlaps"].clone();
@@ -219,6 +260,9 @@ pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
             e["polarity"] = json!(p.len());
         }
     }
+    if data["saved_state"].is_object() && tool == "transaction" {
+        e["saved"] = data["saved_state"].clone();
+    }
     if matches!(tool, "draft" | "layout") {
         e["placements"] = json!(args["placements"].as_array().map_or(0, Vec::len));
     }
@@ -229,6 +273,7 @@ pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
             if data["status"].is_string() {
                 e["status"] = data["status"].clone();
                 e["todo"] = data["todo_total"].clone();
+                e["findings"] = json!(findings(&data["todo"]));
             }
         }
         "draft" => {
@@ -298,6 +343,11 @@ pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
                 );
             }
             e["layout"] = json!(args["layout"].is_string());
+            e["sheets"] = json!(args["sheets"].as_array().map_or(0, Vec::len));
+            e["sync_pcb"] = json!(args["sync_pcb"] == true);
+            e["autoroute"] = json!(args["autoroute"].is_object());
+            e["outline"] = json!(args["board"].is_object());
+            e["amends"] = args["amend"]["transaction"].clone();
             e["tx"] = data["transaction"].clone();
         }
         "preview" => e["tx"] = data["transaction"].clone(),
@@ -319,6 +369,10 @@ pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
         }
         "open" => e["revision"] = data["revision"].clone(),
         "manufacture" => {
+            // Findings the user has to accept before files are made.
+            if data["needs_acceptance"].is_array() {
+                e["findings"] = json!(findings(&data["issues"]));
+            }
             for k in ["output", "zip", "path"] {
                 if data[k].is_string() {
                     e["output"] = data[k].clone();

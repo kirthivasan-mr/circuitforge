@@ -217,14 +217,17 @@ function onTrack(p, pad, [a, b]) {
 // The copper that has to follow a part: vias on its pads, and every track that
 // reaches one of its pads or those vias. Each track lists its stops in order,
 // the points that move with the part and the points that other copper holds.
-function attached(p) {
+function attached(moved) {
   const { all } = liveCopper(),
-    pads = p.pads.filter((pad) => pad.net),
-    nets = new Set(pads.map((pad) => pad.net)),
-    near = all.filter((g) => nets.has(g.net)),
+    list = [moved].flat(),
+    pads = list.flatMap((p) => p.pads.filter((pad) => pad.net).map((pad) => ({ p, pad }))),
+    nets = new Set(pads.map(({ pad }) => pad.net)),
+    free = list.length > 1 ? enclosed(list, all.filter((g) => nets.has(g.net))) : new Set(),
+    near = all.filter((g) => nets.has(g.net) && !free.has(g)),
     vias = near.filter(isVia),
-    reaches = (pad, g) => pad.net === g.net && (pad.through || p.layer === g.layer),
-    onVia = vias.filter((v) => pads.some((pad) => pad.net === v.net && onPad(p, pad, ...v.xy))),
+    reaches = ({ p, pad }, g) => pad.net === g.net && (pad.through || p.layer === g.layer),
+    under = (v) => pads.find(({ p, pad }) => pad.net === v.net && onPad(p, pad, ...v.xy)),
+    onVia = vias.filter(under),
     riding = new Set(onVia.filter((v) => !fixedCopper(v))),
     tracks = [],
     // Copper that cannot be redrawn stays, and a new piece joins it to the pad.
@@ -233,17 +236,17 @@ function attached(p) {
   for (const v of onVia)
     if (!riding.has(v)) {
       const joined = near.find((g) => !isVia(g) && [g.points[0], g.points.at(-1)].some((pt) => same(pt, v.xy)));
-      bridge(v, p.layer, joined?.width || +$('width').value, v.xy);
+      bridge(v, under(v).p.layer, joined?.width || +$('width').value, v.xy);
     }
   for (const g of near) {
     if (isVia(g)) continue;
     const ends = [g.points[0], g.points.at(-1)],
-      own = pads.filter((pad) => reaches(pad, g)),
-      moves = (pt) => own.some((pad) => onPad(p, pad, ...pt)) || [...riding].some((v) => v.net === g.net && same(v.xy, pt));
+      own = pads.filter((o) => reaches(o, g)),
+      moves = (pt) => own.some(({ p, pad }) => onPad(p, pad, ...pt)) || [...riding].some((v) => v.net === g.net && same(v.xy, pt));
     if (g.points.length > 2 || fixedCopper(g)) {
       const held = ends.filter(moves);
       if (g.points.length === 2 && !held.length)
-        for (const pad of own) {
+        for (const { p, pad } of own) {
           const pt = onTrack(p, pad, g.points);
           if (pt) held.push(pt);
         }
@@ -254,7 +257,7 @@ function attached(p) {
       stop = (pt, move) => {
         if (pt && !ends.some((e) => same(e, pt))) middle.push({ pt, move });
       };
-    for (const pad of own) if (!ends.some((e) => onPad(p, pad, ...e))) stop(onTrack(p, pad, g.points), true);
+    for (const { p, pad } of own) if (!ends.some((e) => onPad(p, pad, ...e))) stop(onTrack(p, pad, g.points), true);
     for (const v of riding) if (v.net === g.net && interior(g.points, v.xy)) stop(v.xy, true);
     if (!middle.length && !ends.some(moves)) continue;
     for (const o of near) {
@@ -263,7 +266,7 @@ function attached(p) {
         if (interior(g.points, pt) && !moves(pt)) stop(pt, false);
     }
     for (const q of parts)
-      if (q !== p)
+      if (!list.includes(q))
         for (const pad of q.pads)
           if (pad.net === g.net && (pad.through || q.layer === g.layer) && !ends.some((e) => onPad(q, pad, ...e)))
             stop(onTrack(q, pad, g.points), false);
@@ -276,7 +279,33 @@ function attached(p) {
     // Only the stops where a held stretch meets a moving one matter.
     tracks.push({ g, stops: stops.filter((s, i) => s.move !== stops[i - 1]?.move || s.move !== stops[i + 1]?.move) });
   }
-  return { vias: [...riding], tracks, bridges: [...bridges.values()] };
+  return { vias: [...riding], tracks, bridges: [...bridges.values()], free: [...free] };
+}
+// Copper that only joins pads of the moved parts. It keeps its shape and moves along.
+function enclosed(list, near) {
+  const ends = (g) => (isVia(g) ? [g.xy] : [g.points[0], g.points.at(-1)]),
+    passes = (g, pt) => !isVia(g) && g.points.length === 2 && interior(g.points, pt),
+    joined = (a, b) =>
+      a.net === b.net &&
+      (isVia(a) || isVia(b) || a.layer === b.layer) &&
+      (ends(a).some((p) => passes(b, p) || ends(b).some((q) => same(p, q))) || ends(b).some((p) => passes(a, p))),
+    onPart = (g, p) =>
+      p.pads.some(
+        (pad) =>
+          pad.net === g.net &&
+          (pad.through || isVia(g) || p.layer === g.layer) &&
+          (ends(g).some((e) => onPad(p, pad, ...e)) || (!isVia(g) && g.points.length === 2 && onTrack(p, pad, g.points))),
+      ),
+    left = new Set(near),
+    out = new Set();
+  for (const start of near) {
+    if (!left.delete(start)) continue;
+    const run = [start];
+    for (const g of run) for (const o of left) if (joined(g, o)) left.delete(o), run.push(o);
+    const held = run.some((g) => fixedCopper(g) || (!isVia(g) && g.points.length > 2) || parts.some((p) => !list.includes(p) && onPart(g, p)));
+    if (!held && run.some((g) => list.some((p) => onPart(g, p)))) run.forEach((g) => out.add(g));
+  }
+  return out;
 }
 // From a held point to a moved one, leaving along the old track where possible.
 function follow(held, to, old) {
@@ -285,10 +314,12 @@ function follow(held, to, old) {
     turn = ([a, b]) => (b ? ((b[0] - a[0]) * (old[0] - a[0]) + (b[1] - a[1]) * (old[1] - a[1])) / Math.hypot(b[0] - a[0], b[1] - a[1]) : 0);
   return turn(straight) > turn(diagonal) ? straight : diagonal;
 }
-function redraw({ vias, tracks, bridges }, shift) {
+function redraw({ vias, tracks, bridges, free }, shift) {
   const still = (pt) => same(shift(pt), pt);
   const changes = vias.filter((v) => !still(v.xy)).map((v) => [v.id, { ...plain(v), xy: shift(v.xy) }]),
     adds = [];
+  for (const g of free)
+    changes.push([g.id, isVia(g) ? { ...plain(g), xy: shift(g.xy) } : { ...plain(g), points: g.points.map(shift) }]);
   for (const { g, stops } of tracks) {
     if (stops.every((s) => !s.move || still(s.pt))) continue;
     const pieces = stops.slice(1).flatMap((b, i) => {
@@ -381,6 +412,7 @@ function copperHit([x, y]) {
 }
 function pickCopper(ids, toggle = false) {
   chosen = null;
+  group = new Set();
   highlight = '';
   if (!toggle) picked = new Set();
   for (const id of ids)
@@ -485,6 +517,7 @@ canvas.ondblclick = (e) => {
   if (!model || busy || sch || mode !== 'select' || e.shiftKey) return;
   const pt = world(e),
     g = !(hit(...pt) && !e.altKey) && copperHit(pt);
+  if (e.ctrlKey || e.metaKey) return;
   if (g) pickCopper(wholeRun(g));
 };
 function drawPicked() {

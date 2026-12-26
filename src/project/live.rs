@@ -77,11 +77,15 @@ impl Project {
                 text.contains(id) && text.contains(anchor),
                 "unexpected Blank template"
             );
-            let title = format!(r#"{anchor} (title_block (title "{name}"))"#);
-            fs::write(
-                dir.join(format!("{name}.kicad_{ext}")),
-                text.replace(id, &uuid()?).replace(anchor, &title),
-            )?;
+            let mut text = text.replace(id, &uuid()?);
+            if ext == "pcb" {
+                text = board::start_centred(&text)?;
+            }
+            let title = format!(r#" (title_block (title "{name}"))"#);
+            let paper = text.find("(paper ").context("paper size")?;
+            let end = paper + text[paper..].find(')').context("paper size")? + 1;
+            text.insert_str(end, &title);
+            fs::write(dir.join(format!("{name}.kicad_{ext}")), text)?;
         }
         let mut settings: Value =
             serde_json::from_slice(&fs::read(template.join("Blank.kicad_pro"))?)?;
@@ -129,7 +133,7 @@ impl Project {
         ensure!(
             tree(&self.root, Some(&before))? == revision
                 && tree(&before, Some(&after))? == revision,
-            "stale project"
+            CHANGED
         );
         let pcb = after.join(&self.name);
         let sch = pcb.with_extension("kicad_sch");
@@ -176,7 +180,7 @@ impl Project {
         );
         ensure!(
             tree(&self.root, None)? == revision && tree(&before, None)? == revision,
-            "source changed during upgrade"
+            CHANGED
         );
         fs::create_dir(after.join(".circuitforge"))?;
         Self::publish_folder(&after, &out)
@@ -201,7 +205,7 @@ impl Project {
                         !aborted.exists()
                             && tree(&candidate, None)? == ticket["digest"]
                             && revision == ticket["revision"],
-                        "expired or modified preview"
+                        "This draft is out of date. Run the checks again"
                     );
                 }
                 return Ok(
@@ -211,23 +215,26 @@ impl Project {
             "abort" => {
                 ensure!(
                     !committed && !dir.join("commit.intent").exists(),
-                    "already published"
+                    "This draft is already saved"
                 );
                 fs::write(aborted, b"aborted")?;
                 return Ok(json!({"aborted":true}));
             }
-            "undo" => ensure!(committed, "no commit"),
-            "commit" => ensure!(!dir.join("undo").exists(), "already undone"),
+            "undo" => ensure!(
+                committed,
+                "This draft was never saved, so there is nothing to undo"
+            ),
+            "commit" => ensure!(
+                !dir.join("undo").exists(),
+                "This change was undone. Make a new draft"
+            ),
             _ => anyhow::bail!("unknown action"),
         }
         ensure!(
             !aborted.exists() && ticket["digest"] == digest,
-            "aborted or incorrect digest"
+            "This draft was dropped or replaced. Run the checks again"
         );
-        ensure!(
-            ticket["validation"]["allowed"] == true,
-            "validation rejected"
-        );
+        ensure!(savable(&ticket["validation"]), NOT_SAVED);
         let undo = action == "undo";
         let (from, to, old, new) = if undo {
             (&candidate, &base, &ticket["digest"], &ticket["revision"])
@@ -239,15 +246,15 @@ impl Project {
         let replay = mark.exists();
         ensure!(
             tree(from, None)? == *old && tree(to, None)? == *new,
-            "staged project changed"
+            "The checked draft was changed on disk. Run the checks again"
         );
         if replay || (intent.exists() && revision == *new) {
-            ensure!(revision == *new, "output conflict");
+            ensure!(revision == *new, CHANGED);
         } else {
             // A crash between files leaves some old and some new. The intent names
             // this transaction, so retrying finishes it instead of staying stuck.
             let resume = intent.exists();
-            ensure!(resume || revision == *old, "stale revision");
+            ensure!(resume || revision == *old, CHANGED);
             // Drafts edit existing top-level KiCad files only. Leave other files untouched.
             let mut changes = vec![];
             for entry in fs::read_dir(to)? {
@@ -276,10 +283,7 @@ impl Project {
             // Refuse outside edits before writing anything.
             for (path, before, after) in &changes {
                 let now = fs::read(path)?;
-                ensure!(
-                    now == *before || (resume && now == *after),
-                    "stale project file"
-                );
+                ensure!(now == *before || (resume && now == *after), CHANGED);
             }
             fs::write(&intent, tx)?;
             let mut done = vec![];
@@ -290,13 +294,13 @@ impl Project {
                     if resume && now == *after {
                         continue;
                     }
-                    ensure!(now == *before, "stale project file");
+                    ensure!(now == *before, CHANGED);
                     atomic(path, after)?;
                     done.push(change);
                 }
                 ensure!(
                     tree(&self.root, None)? == *new,
-                    "output verification failed"
+                    "The saved files could not be confirmed, so the old files were put back. Close other programs that use this project and try again"
                 );
                 Ok(())
             })();

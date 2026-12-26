@@ -26,6 +26,17 @@ fn pick() -> Result<Option<String>> {
     #[cfg(not(windows))]
     zenity(&["--file-filter=*.kicad_pcb *.kicad_pro *.kicad_sch"])
 }
+/// Ask for a downloaded part file. None when the user cancels.
+fn pick_part(kind: &str) -> Result<Option<String>> {
+    #[cfg(windows)]
+    return crate::dialog::ask(crate::dialog::Ask::Part(kind.to_owned()));
+    #[cfg(not(windows))]
+    zenity(&[match kind {
+        "symbol" => "--file-filter=*.kicad_sym *.lib",
+        "footprint" => "--file-filter=*.kicad_mod",
+        _ => "--file-filter=*.step *.stp *.wrl",
+    }])
+}
 /// Ask where to save a copy of a file. None when the user cancels.
 fn pick_save(name: &str) -> Result<Option<String>> {
     #[cfg(windows)]
@@ -262,6 +273,14 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
                 .to_string_lossy()
                 .into_owned()
             }
+            "example" => crate::project::examples::copy(
+                &root.join("samples"),
+                v["name"].as_str().context("example name")?,
+                &crate::active::documents()?,
+            )?
+            .path()
+            .to_string_lossy()
+            .into_owned(),
             "pick" => match pick()? {
                 Some(file) => file,
                 None => return Ok(json!({"cancelled":true})),
@@ -275,6 +294,9 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
         crate::active::publish(&next, &scene["revision"])?;
         *p = Some(next);
         return Ok(scene);
+    }
+    if op == "examples" {
+        return Ok(json!({"examples":crate::project::examples::list(&root.join("samples"))}));
     }
     if op == "fab_save" {
         // Copy a manufacturing ZIP generated beside the open project to a place the user picks.
@@ -386,6 +408,8 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
     }
     let project = p.as_ref().context("Open a project first")?;
     match op {
+        "import_part" => project.import_part(&v),
+        "pick_part" => Ok(json!({"path":pick_part(v["kind"].as_str().unwrap_or_default())?})),
         "catalog" => project.catalog(&v, &Value::Null, true),
         "component" => circuitforge_core::board::value::preview(&v),
         // The workspace plans drawn wires with the same planner as cf_draft.
@@ -411,6 +435,7 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
         "ai_settings" => Ok(crate::chat::settings()),
         "chat" => crate::chat::complete(&v),
         "load" => project.scene(),
+        "disk" => project.state(),
         "erc" => project.electrical(
             v["revision"].as_str().context("missing revision")?,
             "erc",
@@ -645,6 +670,14 @@ fn serve(
                     include_str!("../ui/text.js"),
                     "\n",
                     include_str!("../ui/copper.js"),
+                    "\n",
+                    include_str!("../ui/group.js"),
+                    "\n",
+                    include_str!("../ui/steps.js"),
+                    "\n",
+                    include_str!("../ui/import.js"),
+                    "\n",
+                    include_str!("../ui/tutorial.js"),
                     "\n",
                     include_str!("../ui/chat.js"),
                     "\n",

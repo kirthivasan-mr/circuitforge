@@ -35,7 +35,7 @@ if not Path("target/installer-samples").is_dir():
     stage()
 if "--no-build" not in sys.argv:
     subprocess.run([compiler, "/Q", source, "installer/CircuitForge.iss"], check=True)
-setup = Path("CircuitForge-Setup-0.4.7.exe")
+setup = Path("CircuitForge-Setup-0.4.9.exe")
 assert setup.is_file()
 # Test-only setup disables uninstall registration and user WebView cleanup.
 subprocess.run(
@@ -141,12 +141,15 @@ for sample in [
     "Divider/Divider.kicad_sch",
     "Probe/Probe.kicad_pcb",
     "TinyTapeout/tinytapeout-demo.kicad_pcb",
+    "Examples/examples.json",
+    "Examples/Button LED/Button LED.kicad_pcb",
 ]:
     assert (app / "samples" / sample).is_file()
 assert not any(
     p.name == ".circuitforge" or p.suffix in (".lck", ".kicad_prl")
     for p in app.rglob("*")
 )
+assert (app / "docs/TUTORIAL.md").is_file()
 assert (app / "LICENSE").read_bytes() == Path("LICENSE").read_bytes()
 assert "three.js" in (app / "THIRD-PARTY.txt").read_text(encoding="utf8")
 bad = paths["claude"]

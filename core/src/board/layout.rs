@@ -1,7 +1,8 @@
-//! One-way initial placement on an empty board.
+//! Placement from the schematic: all parts on an empty board, or the missing ones
+//! on a board that already has some.
 //! Pad assignments come from the resolved KiCad netlist and UUID-bound sheet symbols.
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 // Built-in defaults are explicit. Installed alternatives must pass verification.
 // pin and pad identifiers keep mapping independent of file order.
 type Mapping = &'static [(&'static str, &'static str)];
@@ -70,7 +71,7 @@ pub fn populate(
         path: String::new(),
         text: sch.into(),
     }];
-    Ok(populate_design(
+    let made = populate_design(
         pcb,
         &sheets,
         netlist,
@@ -78,8 +79,20 @@ pub fn populate(
         &Default::default(),
         load,
         uid,
-    )?
-    .text)
+    )?;
+    ensure!(
+        made.not_placed.is_empty(),
+        "no default space for {}, supply placements or a larger board",
+        made.not_placed.join(", ")
+    );
+    Ok(made.text)
+}
+/// Whether the board is round, and its width and height. None without an outline.
+pub fn shape(pcb: &str) -> Result<Option<(bool, [i64; 2])>> {
+    let n = root(pcb)?;
+    Ok(outline_area(&n)
+        .ok()
+        .map(|area| (is_round(&n), area.map(|[lo, hi]| hi - lo))))
 }
 
 /// A schematic sheet and its place in the hierarchy: "" for the root sheet,
@@ -96,12 +109,95 @@ pub struct Options {
     pub round: bool,
     /// Move overlapping parts apart instead of refusing them.
     pub spread: bool,
+    /// References that are left for a later layout.
+    pub not_placed: BTreeSet<String>,
+    /// Symbols whose footprints leave a board that already has parts.
+    pub remove: BTreeSet<String>,
 }
 pub struct Populated {
     pub text: String,
     pub edges: Vec<Value>,
     /// The poses `spread` chose.
     pub placements: Option<Vec<Placement>>,
+    /// Parts without a free place, and those the caller left out.
+    pub not_placed: Vec<String>,
+    /// What changed on a board that already had parts.
+    pub changes: Option<Value>,
+}
+/// The board new parts are added to.
+#[derive(Default)]
+struct Site {
+    limits: Option<placement::Limits>,
+    round: bool,
+    loops: Vec<Vec<[i64; 2]>>,
+    /// Room taken by the parts, holes included.
+    taken: Vec<(String, placement::Bounds)>,
+    /// Position and angle by schematic link.
+    saved: BTreeMap<String, ([i64; 2], f64)>,
+}
+/// The outline as loops, unless a rectangle or circle says it all.
+fn odd_shape(b: &Node) -> Vec<Vec<[i64; 2]>> {
+    if placement::rectangle(b).is_ok() {
+        return vec![];
+    }
+    outline::loops(b).unwrap_or_default()
+}
+fn is_round(b: &Node) -> bool {
+    placement::rectangle(b).is_ok_and(|(g, _, _)| g.tag() == "gr_circle")
+}
+/// Whether parts can only be added to this board, not laid out from scratch.
+pub fn has_parts(pcb: &str) -> Result<bool> {
+    Ok(root(pcb)?
+        .kids
+        .iter()
+        .any(|n| matches!(n.tag(), "footprint" | "segment" | "arc" | "via" | "zone")))
+}
+/// Add the parts that are missing on a board and keep everything it has. New
+/// parts stay inside the outline and clear of the saved ones.
+fn extend(
+    pcb: &str,
+    sheets: &[Sheet],
+    netlist: &str,
+    placements: &[Placement],
+    options: &Options,
+    load: &dyn Fn(&str) -> Result<String>,
+    uid: &dyn Fn(&str) -> String,
+) -> Result<Populated> {
+    let board = &root(pcb)?;
+    let mut site = Site {
+        round: is_round(board),
+        loops: odd_shape(board),
+        ..Default::default()
+    };
+    for f in board.all("footprint") {
+        let reference = f
+            .all("property")
+            .find(|p| p.arg(1) == "Reference")
+            .map_or("a part", |p| p.arg(2));
+        let gone = f
+            .field("path")
+            .rsplit('/')
+            .next()
+            .is_some_and(|id| options.remove.contains(id));
+        if !gone && let Some(room) = placement::Bounds::occupied(f)? {
+            site.taken.push((reference.to_owned(), room));
+        }
+        let at = f.all("at").next().context("missing footprint pose")?;
+        if !f.field("path").is_empty() {
+            site.saved
+                .insert(f.field("path").to_owned(), (pos(at)?, degrees(at)?));
+        }
+    }
+    // Without an outline there is only the room beside the parts.
+    site.limits = Some(outline_area(board).unwrap_or(placement::LIMITS));
+    let blank = include_str!("legacy_blank.kicad_pcb");
+    let mut made = build(
+        blank, sheets, netlist, placements, options, &site, load, uid,
+    )?;
+    let (text, changes) = sync::merge(pcb, &made.text, &options.remove, false)?;
+    made.text = text;
+    made.changes = Some(changes);
+    Ok(made)
 }
 /// Whether this is the untouched CircuitForge template, whose outline is only a
 /// working area that is fitted to the parts afterwards.
@@ -122,6 +218,7 @@ pub fn is_template(pcb: &str) -> Result<bool> {
         normalized.replace_range(start..title.r.end, "");
         normalized = normalized.replace(id, "ab215da6-12ed-415b-b301-92e73bf37091");
     }
+    let normalized = page::as_blank(&normalized);
     Ok([
         include_str!("../../../samples/Blank/Blank.kicad_pcb"),
         include_str!("legacy_blank.kicad_pcb"),
@@ -130,7 +227,7 @@ pub fn is_template(pcb: &str) -> Result<bool> {
     .any(|t| normalized.trim().replace('\r', "") == t.trim().replace('\r', "")))
 }
 /// The area inside a board's own outline.
-fn outline_area(b: &Node) -> Result<placement::Limits> {
+pub(super) fn outline_area(b: &Node) -> Result<placement::Limits> {
     let mut points = vec![];
     for g in b.kids.iter().filter(|g| g.field("layer") == "Edge.Cuts") {
         let get = |key: &str| pos(g.all(key).next().context("outline point")?);
@@ -175,6 +272,26 @@ pub fn populate_design(
     load: impl Fn(&str) -> Result<String>,
     uid: impl Fn(&str) -> String,
 ) -> Result<Populated> {
+    if !is_template(pcb)? && has_parts(pcb)? {
+        return extend(pcb, sheets, netlist, placements, options, &load, &uid);
+    }
+    let site = Site::default();
+    build(
+        pcb, sheets, netlist, placements, options, &site, &load, &uid,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build(
+    pcb: &str,
+    sheets: &[Sheet],
+    netlist: &str,
+    placements: &[Placement],
+    options: &Options,
+    site: &Site,
+    load: &dyn Fn(&str) -> Result<String>,
+    uid: &dyn Fn(&str) -> String,
+) -> Result<Populated> {
     let parsed = root(pcb)?;
     let template = is_template(pcb)?;
     if !template {
@@ -183,31 +300,26 @@ pub fn populate_design(
                 && matches!(parsed.field("version"), "20241229" | "20260206"),
             "a starter layout needs a KiCad 9 or 10 board. Upgrade this one in KiCad first"
         );
-        let used = parsed
-            .kids
-            .iter()
-            .filter(|n| matches!(n.tag(), "footprint" | "segment" | "arc" | "via" | "zone"))
-            .count();
-        ensure!(
-            used == 0,
-            "a starter layout needs an empty board. This one already has {used} footprints, tracks, vias or zones. Use sync_pcb to add schematic changes to it"
-        );
     }
     let limits = match options.area {
+        _ if site.limits.is_some() => site.limits.unwrap(),
         _ if !template => outline_area(&parsed)?,
         Some(size) => {
             ensure!(
                 size.iter().all(|v| (2_000_000..=500_000_000).contains(v)),
                 "board width and height must be 2 to 500 mm"
             );
-            [0, 1].map(|i| [placement::LIMITS[i][0], placement::LIMITS[i][0] + size[i]])
+            let corner = outline_area(&parsed)?.map(|a| a[0]);
+            [0, 1].map(|i| [corner[i], corner[i] + size[i]])
         }
-        None => placement::LIMITS,
+        None => outline_area(&parsed)?,
     };
-    let round = if template {
+    let round = if site.limits.is_some() {
+        site.round
+    } else if template {
         options.round && options.area.is_some()
     } else {
-        placement::rectangle(&parsed).is_ok_and(|(g, _, _)| g.tag() == "gr_circle")
+        is_round(&parsed)
     };
     let source = netlist;
     let mut netlist = resolved(source)?;
@@ -306,8 +418,34 @@ pub fn populate_design(
     let overrides = placement::overrides(&netlist, placements, &limits)?;
     let mut plan = placement::Plan::new(limits);
     plan.round = round;
-    for index in placement::order(&netlist)? {
+    plan.loops = if site.limits.is_some() {
+        site.loops.clone()
+    } else if template {
+        vec![]
+    } else {
+        odd_shape(&parsed)
+    };
+    plan.fixed = site.taken.clone();
+    if let Some(r) = options
+        .not_placed
+        .iter()
+        .find(|r| !netlist.components.iter().any(|c| c.reference == **r))
+    {
+        anyhow::bail!("unknown reference {r} in not_placed");
+    }
+    let mut moved = vec![];
+    let mut added = 0;
+    let mut order = placement::order(&netlist)?;
+    if !plan.fixed.is_empty() {
+        // Stated positions first. The other parts take the room that is left.
+        order.sort_by_key(|&i| !overrides.contains_key(netlist.components[i].reference.as_str()));
+    }
+    for index in order {
         let c = &netlist.components[index];
+        if options.not_placed.contains(&c.reference) {
+            nets.retain(|(r, _), _| *r != c.reference);
+            continue;
+        }
         // One symbol, or every unit of a multi-unit part, on any sheet.
         let mut units = vec![];
         for id in &c.ids {
@@ -411,15 +549,28 @@ pub fn populate_design(
         }
         let center = [0, 1].map(|axis| {
             let coords = centres.iter().map(|p| p[axis]);
-            (coords.clone().min().unwrap() + coords.max().unwrap()) / 2
+            // A mounting hole has no connected pads. Its origin is the hole.
+            (coords.clone().min().unwrap_or(0) + coords.max().unwrap_or(0)) / 2
         });
-        let (xy, rotation) = plan.place(
-            &c.reference,
-            netlist.components.len(),
-            center,
-            placement::Bounds::courtyard(&fp).with_context(|| format!("courtyard for {name}"))?,
-            overrides.get(c.reference.as_str()).copied(),
-        )?;
+        let asked = overrides.get(c.reference.as_str()).copied();
+        let (xy, rotation) =
+            if let Some(&(xy, angle)) = site.saved.get(&format!("{}/{id}", sheet.path)) {
+                if asked.is_some_and(|p| {
+                    [p.x_nm, p.y_nm] != xy || f64::from(p.rotation) != angle.rem_euclid(360.)
+                }) {
+                    moved.push(c.reference.as_str());
+                }
+                (xy, 0)
+            } else {
+                let shape = placement::Bounds::courtyard(&fp)
+                    .with_context(|| format!("courtyard for {name}"))?;
+                let count = netlist.components.len();
+                let Some(pose) = plan.place(&c.reference, count, center, shape, asked)? else {
+                    continue;
+                };
+                added += 1;
+                pose
+            };
         for (key, value) in [("Reference", &c.reference), ("Value", &c.value)] {
             let mut fields = fp.all("property").filter(|p| p.arg(1) == key);
             let field = fields.next().context("library field missing")?;
@@ -509,12 +660,21 @@ pub fn populate_design(
         }
         extra.push_str(&edit::apply(&file, patches)?);
     }
+    ensure!(
+        moved.is_empty(),
+        "{} already on the board at another place. Leave out their placements, or move them with cf_draft moves in a separate draft",
+        moved.join(", ")
+    );
+    let skipped: Vec<String> = options.not_placed.iter().cloned().collect();
     if options.spread {
-        let poses = plan.spread()?;
+        let (poses, left_out) = plan.spread()?;
+        let not_placed: BTreeSet<String> = left_out.into_iter().chain(skipped).collect();
         let again = Options {
             area: options.area,
             round: options.round,
             spread: false,
+            not_placed: not_placed.clone(),
+            remove: BTreeSet::new(),
         };
         let sorted: Vec<Sheet> = sheets
             .iter()
@@ -523,11 +683,16 @@ pub fn populate_design(
                 text: s.text.clone(),
             })
             .collect();
-        let mut out = populate_design(pcb, &sorted, source, &poses, &again, load, uid)?;
+        let mut out = build(pcb, &sorted, source, &poses, &again, site, load, uid)?;
         out.placements = Some(poses);
         return Ok(out);
     }
     plan.finish()?;
+    ensure!(
+        added > 0 || !site.saved.is_empty(),
+        "none of the parts fit on this board. Use smaller parts or ask the user for a larger board"
+    );
+    let not_placed: Vec<String> = plan.left_out.iter().cloned().chain(skipped).collect();
     ensure!(nets.is_empty(), "unmapped netlist pins");
     // The exact Blank template omits back mask and paste. KiCad silently
     // skips disabled layers even when explicitly requested for plotting.
@@ -539,6 +704,8 @@ pub fn populate_design(
             text: edit::apply(pcb, vec![(end..end, extra)])?,
             edges: plan.edges,
             placements: None,
+            not_placed,
+            changes: None,
         });
     }
     let layers = blank.all("layers").next().context("template layers")?;
@@ -556,5 +723,7 @@ pub fn populate_design(
         text,
         edges: plan.edges,
         placements: None,
+        not_placed,
+        changes: None,
     })
 }

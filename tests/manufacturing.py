@@ -124,7 +124,7 @@ if __name__ == "__main__":
             "DRC errors"
             in call(out, "manufacture", 2, revision=preview["digest"])["error"]
         )
-        assert "stale revision" in call(out, "manufacture", 2, revision="wrong")["error"]
+        assert "files changed" in call(out, "manufacture", 2, revision="wrong")["error"]
         assert not list(root.glob("*.zip"))
     print(
         "PASS manufacturing ZIP, KiCad source, accepted findings, stale revision and existing error gates"
