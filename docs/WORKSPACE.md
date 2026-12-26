@@ -1,4 +1,4 @@
-# CircuitForge 0.4.3
+# CircuitForge 0.4.4
 
 See the [README](../README.md) for installation and connecting agents. Sections with a date describe the feature as it was added.
 
@@ -7,6 +7,27 @@ See the [README](../README.md) for installation and connecting agents. Sections 
 1. Call `cf_open` without arguments or `cf_inspect {"query":"summary"}`. The server reads the atomic selection file at `%LOCALAPPDATA%\CircuitForge\active-project.json` at startup and before each call. The most recently opened project wins. A session lock prevents binding to a dead workspace. Without a live selection tools return “Open or create a project in CircuitForge first”. Check `project_path` and request a fresh revision on `project_changed`.
 2. Stage edits with `cf_draft`, review validation, and commit with `cf_transaction` using the transaction ID and digest. Save and undo operate in place. Each changed file is replaced atomically, with rollback on ordinary write failures. If a multi-file write is interrupted, repeat the same commit or undo to finish it. It refuses if one of those files was edited meanwhile. The transaction's base snapshot stays available. Keep `.circuitforge` with the project. It holds checkpoints, tickets, receipts, and `agent-feed.jsonl` outside the revision digest. The window loads committed changes automatically when idle. Finish local edits or exit previews first. While an agent works, its drafts show read-only by themselves.
 3. The explicit `CircuitForge.exe board.kicad_pcb mcp` command and board-specific CLI retain the legacy export workflow. Only forward exports can be opened by path. Live mode returns to the GUI selection on the next call.
+
+## Introduction
+
+The first start shows three pages: how a change is checked and saved, how agents connect through MCP, and what to ask an agent first. You can connect agents on the second page. **Skip** leads to the project chooser. To see it again, choose **How CircuitForge works** in the project chooser or the command palette. The file `%LOCALAPPDATA%\CircuitForge\welcome-seen` marks that it was shown.
+
+## Commands and shortcuts
+
+Press **Ctrl+Shift+P** or **F1**, or click **Commands** in the status bar. Type part of a name, choose with the arrow keys and press Enter. Commands that cannot run at the moment are not listed.
+
+| Command | Shortcut |
+|---|---|
+| Open project | Ctrl+O |
+| New project | Ctrl+N |
+| Save project | Ctrl+S |
+| Open project folder in File Explorer | Shift+Alt+R |
+| Open project in KiCad | |
+| Open terminal in project folder | |
+| Open CircuitForge projects folder | |
+| Copy project path | |
+
+The list also has the views, checks, component library, agents and manufacturing commands.
 
 ## Final board review
 

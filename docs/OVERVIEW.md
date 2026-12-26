@@ -1,6 +1,6 @@
 # CircuitForge | Project overview
 
-**Version:** 0.4.3 · **Stage:** Phase 3, active development · **Updated:** 24 December 2026
+**Version:** 0.4.4 · **Stage:** Phase 3, active development · **Updated:** 26 December 2026
 **Technology:** Rust engine, JavaScript and HTML Canvas workspace in a native WebView2 window, KiCad 10 command-line tools, MCP
 
 Engineers can review electrical warnings at their PCB locations and stage generic two- or four-layer fabrication rules with a proposed finish. CircuitForge checks courtyards on generated layouts, blocks undeclared isolated copper and flags missing BOM information. The warnings use geometry and naming heuristics. Check electrical behavior, package drawings, ratings and fabricator requirements separately. The earlier packaged releases remain unchanged.
@@ -61,7 +61,7 @@ DRC and ERC run through KiCad 10.0.8 or 10.0.9, installed separately. CircuitFor
 
 ## 3. Development build
 
-The 24 December 0.4.3 setup file includes everything in current source: the final board review with pictures, current and heat estimates, 3D viewing, hand-placed vias, track editing, tracks that follow parts, back-side parts, manufacturing output, through vias and zones, installed parts, package selection, linked PCB updates, shared wiring, recovery, pin labels, no-connect flags, repeated pads, edge connector placement and the native router. It runs in its own desktop window with an app icon, resizable panels and no console window. See the [handoff](CIRCUITFORGE-HANDOFF.md) for build paths and verification.
+The 26 December 0.4.4 setup file includes everything in current source: the introduction, the command palette, the final board review with pictures, current and heat estimates, 3D viewing, hand-placed vias, track editing, tracks that follow parts, back-side parts, manufacturing output, through vias and zones, installed parts, package selection, linked PCB updates, shared wiring, recovery, pin labels, no-connect flags, repeated pads, edge connector placement and the native router. It runs in its own desktop window with an app icon, resizable panels and no console window. See the [handoff](CIRCUITFORGE-HANDOFF.md) for build paths and verification.
 
 The in-process Rust engine routed the 35-footprint logger from 117 open connections to zero. KiCad reported four silkscreen warnings and zero errors. See [NATIVE-ROUTER.md](NATIVE-ROUTER.md) for the development launcher and test evidence.
 

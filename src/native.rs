@@ -7,7 +7,7 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder},
-    platform::windows::{IconExtWindows, WindowBuilderExtWindows},
+    platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
     window::{Icon, ResizeDirection, Window, WindowBuilder},
 };
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
@@ -129,6 +129,7 @@ impl NativeWindow {
             webview,
             _context,
         } = self;
+        crate::dialog::OWNER.store(window.hwnd(), std::sync::atomic::Ordering::Relaxed);
         window.set_maximized(true);
         window.set_visible(true);
         window.set_focus();

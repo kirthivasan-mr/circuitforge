@@ -213,30 +213,102 @@
     <footer>
       <span class="dot"></span><span id="state">Loading board</span><i></i><span id="size"></span>
       <div class="grow"></div>
-      <span id="coords"></span><i></i><span>mm</span>
+      <span id="coords"></span><i></i><span>mm</span><i></i><button id="commands" title="Find any command">Commands <kbd>Ctrl Shift P</kbd></button>
     </footer>
+    <section id="welcome" hidden aria-label="Introduction">
+      <nav>
+        <button data-step="0">How it works</button><button data-step="1">Connect your agent</button
+        ><button data-step="2">First circuit</button>
+        <div class="grow"></div>
+        <button id="welcomeSkip">Skip</button>
+      </nav>
+      <div class="wbody grow">
+        <div class="wpage">
+          <h1 tabindex="-1">You and your agent, on the same board</h1>
+          <p class="lead">CircuitForge is a PCB and schematic editor. You can draw in it yourself, and so can your coding agent. Every change follows the same path.</p>
+          <ol class="track">
+            <li><b>Ask</b><span>Tell your agent what to build, or draw it yourself.</span></li>
+            <li><b>Draft</b><span>The change is made on a copy, so your files are safe.</span></li>
+            <li><b>Check</b><span>KiCad runs its own design rules. New errors block the save.</span></li>
+            <li><b>Save</b><span>Your KiCad files are updated. An agent's change can be undone.</span></li>
+          </ol>
+          <p id="welcomeKicad"></p>
+        </div>
+        <div class="wpage split" hidden>
+          <div>
+            <h1 tabindex="-1">How your agent connects</h1>
+            <p class="lead">Agents use other programs through MCP, a common plug for AI tools. CircuitForge has that plug built in.</p>
+            <div class="link" role="img" aria-label="Your agent talks to CircuitForge through MCP, and CircuitForge edits the KiCad project you have open">
+              <div><b>Your agent</b><small>Claude, Codex, Cursor</small></div><i data-label="MCP"></i>
+              <div><b>CircuitForge</b><small>on this computer</small></div><i></i>
+              <div><b>Your project</b><small>the one open here</small></div>
+            </div>
+            <ol class="plain">
+              <li><b>Connect</b> adds one CircuitForge entry to the agent's settings. The rest of the file stays as it is, and a backup is kept.</li>
+              <li><b>Restart the agent</b> so that it reads its settings again.</li>
+              <li><b>Open a project here.</b> The agent works on that project and follows you when you open another one.</li>
+            </ol>
+          </div>
+          <div class="agentHost"><h2>Agents on this computer</h2></div>
+        </div>
+        <div class="wpage split" hidden>
+          <div>
+            <h1 tabindex="-1">Ask for your first circuit</h1>
+            <p class="lead">Open a project, then type a request like one of these in your agent. Click one to copy it.</p>
+            <div id="prompts">
+              <button>Build a USB-C powered LED circuit in CircuitForge and route it.</button>
+              <button>Explain the board that is open in CircuitForge.</button>
+              <button>Review the board in CircuitForge for track current and heat, and fix what you find.</button>
+            </div>
+            <p id="promptCopied" role="status"></p>
+          </div>
+          <div>
+            <h2>What you will see</h2>
+            <ol class="plain">
+              <li><b>Agent working</b> appears on the canvas, and the draft takes shape while you watch.</li>
+              <li>After KiCad's checks pass, the agent saves and the board here updates.</li>
+              <li>Not what you wanted? Ask the agent to undo its last change.</li>
+            </ol>
+            <p class="tip">Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd> at any time to find a command, such as <b>Open project folder</b>.</p>
+          </div>
+        </div>
+      </div>
+      <footer>
+        <button id="welcomeBack">Back</button>
+        <div class="grow"></div>
+        <button id="welcomeOpen" data-i="folder">Open existing project</button>
+        <button id="welcomeNext" class="primary">Next</button>
+      </footer>
+    </section>
+    <dialog id="palette" aria-label="Commands">
+      <div class="search"><span data-i="search"></span><input id="paletteInput" placeholder="Type a command" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-label="Type a command" /></div>
+      <div id="paletteList" role="listbox" aria-label="Commands"></div>
+    </dialog>
     <dialog id="chooser">
       <h2>Open project</h2>
-      <p>Choose a saved KiCad project with a matching PCB in its own folder.</p>
-      <button id="pick" data-i="folder">Open Existing Project</button>
-      <form id="loadpath">
-        <input id="path" placeholder="Full project, board or schematic path" /><button>Open</button>
-      </form>
-      <button id="blank" data-i="plus">New Project</button>
+      <p>Start a new KiCad project, or open one that has its board and schematic in one folder.</p>
+      <div class="choices">
+        <button id="blank" data-i="plus"><b>New project</b><small>Empty board and schematic</small></button>
+        <button id="pick" data-i="folder"><b>Open existing project</b><small>From a folder on this computer</small></button>
+      </div>
       <form id="newProject" hidden>
         <label>Project name<input id="projectName" required maxlength="96" placeholder="Demo" /></label>
-        <label>Parent folder<input id="projectParent" required /></label>
-        <button type="button" id="browseParent">Browse…</button>
+        <label>Create it in this folder<span><input id="projectParent" required /><button type="button" id="browseParent">Browse…</button></span></label>
         <button class="primary">Create project</button>
+      </form>
+      <form id="loadpath">
+        <input id="path" placeholder="Or paste the path of a project file" aria-label="Path of a project, board or schematic" /><button>Open</button>
       </form>
       <p id="openError" role="alert"></p>
       <div id="projectActions" hidden><button id="reveal">Reveal in Explorer</button><button id="kicad">Open in KiCad</button><button id="upgradeCopy" hidden>Upgrade a copy to KiCad 10</button></div>
-      <button id="cancel">Cancel</button>
+      <div class="ends"><button id="howItWorks">How CircuitForge works</button><button id="cancel">Cancel</button></div>
     </dialog>
     <dialog id="mcpDlg">
       <h2>Connect my agents</h2>
       <p>Tick the coding agents that should work on the project you have open here. It stays on this computer.</p>
+      <div class="agentHost"><div id="agentPanel">
       <div id="agentList"></div>
+      <button type="button" id="connectAgents" class="primary">Connect</button>
       <p id="connectionStatus" role="status"></p>
       <details id="otherAgent">
         <summary>Use an agent that is not listed</summary>
@@ -244,7 +316,8 @@
         <textarea id="mcpJson" readonly rows="10" spellcheck="false" aria-label="MCP server settings"></textarea>
         <button type="button" id="mcpCopy">Copy config</button>
       </details>
-      <form id="mcpForm" method="dialog"><button type="button" id="connectAgents" class="primary">Connect</button><button id="mcpClose">Close</button></form>
+      </div></div>
+      <div class="ends"><button id="mcpHow">How this works</button><button id="mcpClose">Close</button></div>
     </dialog>
     <dialog id="fabSetup">
       <h2>Fabrication profile</h2>

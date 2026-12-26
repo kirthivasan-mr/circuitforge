@@ -30,7 +30,8 @@ try:
         def wait():
             expect(page.locator("#open")).to_be_enabled(timeout=140000)
 
-        # Without a project the app asks for one.
+        # Without a project the app introduces itself once, then asks for one.
+        page.click("#welcomeSkip", timeout=20000)
         expect(page.locator("#chooser")).to_be_visible(timeout=20000)
         page.fill("#path", str(board))
         page.click("#loadpath button")

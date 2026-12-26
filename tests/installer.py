@@ -28,7 +28,7 @@ if not Path("target/installer-samples").is_dir():
     stage()
 if "--no-build" not in sys.argv:
     subprocess.run([compiler, "/Q", source, "installer/CircuitForge.iss"], check=True)
-setup = Path("CircuitForge-Setup-0.4.3.exe")
+setup = Path("CircuitForge-Setup-0.4.4.exe")
 assert setup.is_file()
 # Test-only setup disables uninstall registration and user WebView cleanup.
 subprocess.run(

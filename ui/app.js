@@ -1112,7 +1112,8 @@ function buildParts(data) {
 }
 async function openBoard(file, path, options={}) {
   const exported = preview?.published && exportedTo,
-    drop = pendingCount() && !preview?.published;
+    drop = pendingCount() && !preview?.published,
+    choosing = $('chooser').open;
   if (drop && !confirm('Discard pending edits and switch projects?')) return;
   close3d();
   $('chooser').close();
@@ -1124,7 +1125,12 @@ async function openBoard(file, path, options={}) {
     let next;
     try { next = await api('open', { file, path,...options }); }
     catch(e){ $('openError').textContent=e.message; $('chooser').showModal(); return; }
-    if(next.empty){ $('chooser').showModal(); return; }
+    if(next.empty){ if(next.welcome) showWelcome(); else $('chooser').showModal(); return; }
+    if(next.cancelled){
+      if(drop) saveNow();
+      if(choosing || !model) $('chooser').showModal();
+      return;
+    }
     endFollowView();
     feedAt=0;
     $('projectActions').hidden=false;
@@ -1420,7 +1426,7 @@ $('blank').onclick=async()=>{
   if(!$('projectParent').value) $('projectParent').value=(await api('mcp_info')).parent;
 };
 $('browseParent').onclick=async()=>{
-  const result=await api('pick_parent');
+  const result=await api('pick_parent',{parent:$('projectParent').value});
   if(result.path) $('projectParent').value=result.path;
 };
 $('newProject').onsubmit=e=>{
@@ -1626,7 +1632,11 @@ async function showAgents() {
 function countAgents() {
   const n = document.querySelectorAll('#agentList input:checked:enabled').length;
   $('connectAgents').disabled = !n;
-  $('connectAgents').textContent = n ? 'Connect ' + n + (n === 1 ? ' agent' : ' agents') : 'Connect';
+  $('connectAgents').textContent = n
+    ? 'Connect ' + n + (n === 1 ? ' agent' : ' agents')
+    : document.querySelector('#agentList .connected') && !document.querySelector('#agentList input:enabled')
+      ? 'All connected'
+      : 'Connect';
 }
 // A dot on the button when an agent still starts another copy, such as an old version.
 function markAgents(agents) {
@@ -1638,14 +1648,19 @@ function markAgents(agents) {
 }
 api('agents').then((r) => markAgents(r.agents), () => {});
 $('agentList').onchange = countAgents;
+// The agents dialog and the introduction share one panel. It moves to where it is needed.
+async function placeAgents(host) {
+  const info = await api('mcp_info');
+  $('mcpJson').value = JSON.stringify(info.config, null, 2);
+  $('mcpCopy').textContent = 'Copy config';
+  $('connectionStatus').textContent = '';
+  $('otherAgent').open = false;
+  host.append($('agentPanel'));
+  await showAgents();
+}
 $('mcp').onclick = async () => {
   try {
-    const info = await api('mcp_info');
-    $('mcpJson').value = JSON.stringify(info.config, null, 2);
-    $('mcpCopy').textContent = 'Copy config';
-    $('connectionStatus').textContent = '';
-    $('otherAgent').open = false;
-    await showAgents();
+    await placeAgents($('mcpDlg').querySelector('.agentHost'));
     $('mcpDlg').showModal();
   } catch (e) {
     alert(e.message);

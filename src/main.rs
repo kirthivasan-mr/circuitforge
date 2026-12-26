@@ -8,6 +8,8 @@ mod chat;
 mod console;
 mod diagram;
 #[cfg(windows)]
+mod dialog;
+#[cfg(windows)]
 mod native;
 mod project;
 mod workspace;
@@ -53,7 +55,7 @@ fn run() -> Result<()> {
     }
     if args.len() < 3 {
         println!(
-            "CircuitForge 0.4.3\nUsage: circuitforge mcp\n       circuitforge <board.kicad_pcb> <inspect|preview|draft|layout|validate|transaction|manufacture|mcp> [JSON or @file]\nExample: circuitforge samples/Probe/Probe.kicad_pcb inspect"
+            "CircuitForge 0.4.4\nUsage: circuitforge mcp\n       circuitforge <board.kicad_pcb> <inspect|preview|draft|layout|validate|transaction|manufacture|mcp> [JSON or @file]\nExample: circuitforge samples/Probe/Probe.kicad_pcb inspect"
         );
         return Ok(());
     }

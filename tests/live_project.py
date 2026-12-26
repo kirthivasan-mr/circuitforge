@@ -94,6 +94,8 @@ try:
             assert str(folder) in data.get("board", ""), data
             return folder, data
 
+        # The first start shows the introduction. Skipping it leads to the chooser.
+        page.click("#welcomeSkip")
         page.wait_for_selector("#chooser[open]")
         first, a = create("Demo")
         page.click("#open")

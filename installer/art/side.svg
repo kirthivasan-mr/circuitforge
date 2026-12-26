@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 314">
+  <defs>
+    <linearGradient id="t" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5eead4"/>
+      <stop offset="1" stop-color="#0d99ff"/>
+    </linearGradient>
+    <linearGradient id="fade" x1="0" y1="128" x2="0" y2="312" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5eead4"/>
+      <stop offset=".45" stop-color="#0d99ff" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#0d99ff" stop-opacity="0"/>
+    </linearGradient>
+    <!-- The dots and the glow end before the picture does, so no edge shows. -->
+    <linearGradient id="right" x1="0" y1="0" x2="1" y2="0">
+      <stop offset=".55" stop-color="#fff"/>
+      <stop offset="1" stop-color="#000"/>
+    </linearGradient>
+    <linearGradient id="down" x1="0" y1="0" x2="0" y2="1">
+      <stop offset=".6" stop-color="#0a0a0a" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0a0a0a"/>
+    </linearGradient>
+    <mask id="soft"><rect width="164" height="314" fill="url(#right)"/></mask>
+    <radialGradient id="glow" cx=".5" cy=".3" r=".62">
+      <stop offset="0" stop-color="#0d99ff" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#0d99ff" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="8" height="8" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r=".45" fill="#fff" fill-opacity=".1"/>
+    </pattern>
+  </defs>
+  <rect width="164" height="314" fill="#0a0a0a"/>
+  <g mask="url(#soft)">
+    <rect width="164" height="314" fill="url(#grid)"/>
+    <rect width="164" height="314" fill="url(#glow)"/>
+  </g>
+  <rect width="164" height="314" fill="url(#down)"/>
+  <!-- Tracks leave the mark and fan out to pads, with 45 degree corners like a routed board. -->
+  <g fill="none" stroke="url(#fade)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M58 128v30l-28 28v46"/>
+    <path d="M70 128v44l-16 16v84"/>
+    <path d="M82 128v106M82.01 242l-.01 72"/>
+    <path d="M94 128v44l16 16v84"/>
+    <path d="M106 128v30l28 28v46"/>
+    <path d="M54 246 38 262v52M110 246l16 16v52"/>
+  </g>
+  <g fill="#0a0a0a" stroke="#0d99ff" stroke-width="1.6">
+    <circle cx="30" cy="236" r="4" stroke-opacity=".75"/>
+    <circle cx="54" cy="276" r="4" stroke-opacity=".5"/>
+    <circle cx="82" cy="238" r="4" stroke-opacity=".75"/>
+    <circle cx="110" cy="276" r="4" stroke-opacity=".5"/>
+    <circle cx="134" cy="236" r="4" stroke-opacity=".75"/>
+  </g>
+  <rect x="44" y="52" width="76" height="76" rx="17" fill="#0a0a0a" stroke="#fff" stroke-opacity=".16"/>
+  <g transform="translate(57.5 65.5) scale(1.53)" fill="none" stroke="url(#t)" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M28 5H11L4 12v14h8V15h8l5-5H11M12 21h11"/>
+    <circle cx="26" cy="21" r="3"/>
+  </g>
+</svg>

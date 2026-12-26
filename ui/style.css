@@ -734,12 +734,15 @@ dialog small {
 dialog .cap {
   margin: 16px 0 6px;
 }
-#chooser button:not(#pick):not(#cancel) {
+#projectActions {
+  margin-top: 14px;
+}
+#projectActions button {
   justify-content: start;
   margin: 2px 0;
   background: transparent;
 }
-#chooser button:not(#pick):not(#cancel):hover {
+#projectActions button:hover {
   background: var(--raised);
 }
 form input {
@@ -1252,9 +1255,451 @@ body.native:not(.maximized) {
   border-radius: 50%;
   background: var(--warn);
 }
-#mcpForm { display:flex; gap:8px; margin-top:12px; }
 
 #newProject:not([hidden]) { display:grid; gap:10px; margin:14px 0; }
 #newProject input { width:100%; display:block; margin-top:5px; }
 #openError { color:#ef806c; }
 #file { min-width:64px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* Project chooser */
+#chooser {
+  width: 480px;
+}
+#chooser .choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+#chooser .choices button {
+  height: auto;
+  margin: 0;
+  padding: 14px;
+  display: grid;
+  justify-content: start;
+  justify-items: start;
+  gap: 2px;
+  text-align: left;
+  white-space: normal;
+  background: var(--raised);
+}
+#chooser .choices button:hover {
+  background: #444;
+}
+#chooser .choices svg {
+  width: 20px;
+  height: 20px;
+  margin-bottom: 8px;
+  color: var(--accent-text);
+}
+#chooser .choices b {
+  font-weight: 600;
+}
+#chooser .choices small {
+  margin: 0;
+}
+#newProject span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+#newProject span input {
+  margin: 0;
+}
+#newProject .primary:enabled {
+  height: 32px;
+  background: var(--accent);
+}
+#newProject .primary:enabled:hover {
+  background: var(--accent-hover);
+}
+#loadpath {
+  margin-top: 10px;
+}
+.ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+}
+.ends button {
+  width: auto;
+  margin: 0 !important;
+  padding: 0 14px;
+}
+.ends button:first-child {
+  padding: 0;
+  color: var(--accent-text);
+  background: none !important;
+}
+.ends button:first-child:hover {
+  text-decoration: underline;
+}
+
+/* Introduction. The same black as setup. */
+#welcome {
+  --display: 'Inter Display', 'Segoe UI Variable Display', 'Inter', 'Segoe UI', system-ui, sans-serif;
+  position: fixed;
+  inset: 48px 0 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  background: #0a0a0a;
+  font-size: 15px;
+  line-height: 1.55;
+}
+body.welcoming > header {
+  background: #0a0a0a;
+  border-color: transparent;
+}
+body.welcoming > header > :not(.brand, .grow, #winctl) {
+  visibility: hidden;
+}
+#welcome nav,
+#welcome footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: min(1040px, 100%);
+  height: auto;
+  margin: 0 auto;
+  padding: 16px 32px;
+  font: inherit;
+  background: none;
+  border: 0;
+}
+#welcome footer {
+  gap: 10px;
+  padding-bottom: 28px;
+}
+#welcome nav button {
+  padding: 0 12px;
+  color: var(--muted);
+}
+#welcome nav [aria-current] {
+  color: var(--text);
+  background: #1f1f1f;
+}
+#welcome footer button {
+  height: 40px;
+  min-width: 104px;
+  padding: 0 20px;
+  font-size: 14px;
+  border-radius: 8px;
+}
+#welcome footer button:not(.primary) {
+  background: #1f1f1f;
+}
+#welcome footer button:not(.primary):hover {
+  background: var(--raised);
+}
+.wbody {
+  display: flex;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.wpage {
+  width: min(1040px, 100%);
+  margin: auto;
+  padding: 16px 32px;
+}
+.wpage.split {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 56px;
+  align-items: start;
+}
+#welcome h1 {
+  margin: 0 0 12px;
+  font: 600 34px/1.15 var(--display);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  outline: none;
+}
+#welcome h2 {
+  margin: 8px 0 12px;
+  font: 600 15px var(--sans);
+}
+#welcome .lead {
+  max-width: 62ch;
+  margin: 0;
+  color: #b8b8b8;
+  font-size: 16px;
+  text-wrap: pretty;
+}
+/* Four stages as pads on one routed track. */
+.track {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 56px 0 40px;
+  padding: 0;
+  list-style: none;
+}
+.track li {
+  position: relative;
+  padding: 34px 28px 0 0;
+}
+.track li::before,
+.track li::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: 0;
+  height: 2px;
+  width: 100%;
+  background: linear-gradient(90deg, #5eead4, #0d99ff);
+  background-size: 400% 100%;
+}
+.track li:nth-child(2)::after { background-position: 33.3% 0; }
+.track li:nth-child(3)::after { background-position: 66.6% 0; }
+.track li:last-child::after { display: none; }
+.track li::before {
+  top: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  background: #0a0a0a;
+  border: 2.5px solid #5eead4;
+  border-radius: 50%;
+}
+.track li:nth-child(2)::before { border-color: #43cfe0; }
+.track li:nth-child(3)::before { border-color: #28b4f0; }
+.track li:nth-child(4)::before { border-color: #0d99ff; }
+.track b {
+  display: block;
+  margin-bottom: 4px;
+  font: 600 18px var(--display);
+}
+.track span {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  text-wrap: pretty;
+}
+#welcomeKicad {
+  margin: 0;
+  font-size: 14px;
+}
+#welcomeKicad.warn {
+  color: var(--warn);
+}
+#welcomeKicad a {
+  color: var(--accent-text);
+}
+/* Agent, CircuitForge and project joined by tracks. */
+.link {
+  display: flex;
+  align-items: center;
+  margin: 28px 0;
+}
+.link div {
+  flex: none;
+  padding: 10px 14px;
+  background: #141414;
+  border: 1px solid #2e2e2e;
+  border-radius: 10px;
+}
+.link b,
+.link small {
+  display: block;
+  white-space: nowrap;
+}
+.link b {
+  font-weight: 600;
+  font-size: 14px;
+}
+.link i {
+  position: relative;
+  flex: 1;
+  min-width: 26px;
+  height: 2px;
+  overflow: visible;
+  background: linear-gradient(90deg, #5eead4, #0d99ff);
+}
+.link i::before {
+  content: attr(data-label);
+  position: absolute;
+  bottom: 5px;
+  width: 100%;
+  text-align: center;
+  font: normal 600 11px var(--sans);
+  color: #7ee8da;
+}
+.link i::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .link i::after {
+    animation: signal 2.4s ease-in-out infinite;
+  }
+  .link i:last-of-type::after {
+    animation-delay: 0.7s;
+  }
+}
+@keyframes signal {
+  0% { left: 0; opacity: 0; }
+  10% { opacity: 1; }
+  40% { left: calc(100% - 6px); opacity: 1; }
+  50%, 100% { left: calc(100% - 6px); opacity: 0; }
+}
+.plain {
+  margin: 0;
+  padding-left: 1.3em;
+  color: #b8b8b8;
+}
+.plain li {
+  margin-bottom: 10px;
+  padding-left: 4px;
+  text-wrap: pretty;
+}
+.plain li::marker {
+  color: var(--faint);
+}
+.plain b,
+.tip b {
+  color: var(--text);
+  font-weight: 600;
+}
+#welcome .agentHost {
+  padding: 16px 20px 20px;
+  background: #141414;
+  border: 1px solid #2e2e2e;
+  border-radius: 12px;
+  font-size: 14px;
+}
+#welcome #agentList {
+  max-height: 34vh;
+  margin: 0 -6px;
+}
+#welcome #agentPanel p {
+  margin: 10px 0;
+  color: var(--muted);
+}
+#connectAgents {
+  width: 100%;
+  height: 34px;
+  margin-top: 10px;
+}
+#agentPanel #connectAgents:enabled {
+  background: var(--accent);
+}
+#agentPanel #connectAgents:enabled:hover {
+  background: var(--accent-hover);
+}
+#welcome #mcpCopy {
+  width: 100%;
+  margin-top: 8px;
+  background: var(--raised);
+}
+#prompts {
+  display: grid;
+  gap: 8px;
+  margin-top: 24px;
+}
+#prompts button {
+  height: auto;
+  padding: 14px 16px;
+  justify-content: start;
+  text-align: left;
+  white-space: normal;
+  font-weight: 400;
+  font-size: 15px;
+  background: #141414;
+  border: 1px solid #2e2e2e;
+  border-radius: 10px;
+}
+#prompts button:hover {
+  background: #1b1b1b;
+  border-color: #0d99ff99;
+}
+#promptCopied {
+  min-height: 1.6em;
+  margin: 10px 0 0;
+  color: var(--good);
+  font-size: 14px;
+}
+.tip {
+  margin: 20px 0 0;
+  padding-top: 16px;
+  color: var(--muted);
+  font-size: 14px;
+  border-top: 1px solid #242424;
+}
+@media (max-width: 1000px) {
+  .wpage.split {
+    gap: 32px;
+  }
+  #welcome h1 {
+    font-size: 28px;
+  }
+}
+@media (max-width: 820px) {
+  .wpage.split {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Command palette */
+#palette {
+  width: min(600px, 92vw);
+  margin-top: 56px;
+  padding: 0;
+  overflow: hidden;
+}
+#palette .search {
+  height: 44px;
+  margin: 0;
+  padding: 0 14px;
+  gap: 10px;
+  font-size: 14px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+#paletteList {
+  max-height: min(420px, 60vh);
+  padding: 6px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#paletteList p {
+  margin: 10px;
+}
+.command {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.command span {
+  flex: 1;
+}
+.command small {
+  margin: 0 6px 0 0;
+}
+.command[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+#commands {
+  height: 22px;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+}
+#commands kbd {
+  margin-left: 6px;
+}

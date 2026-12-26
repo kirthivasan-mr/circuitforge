@@ -14,6 +14,16 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## Setup, introduction and commands | 26 December 2026
+
+- `src/dialog.rs` opens the Windows file dialogs in this process (IFileDialog through the `windows` crate that wry already uses). They replace PowerShell with Windows Forms, which ran at 96 DPI and was stretched on scaled displays. `OWNER` holds the native window; in the browser fallback the dialogs have no owner. Cancelling returns `cancelled` and keeps the open project.
+- `ui/welcome.js` holds the introduction and the command palette. The introduction shows when `open` answers `welcome`, which depends on `welcome-seen` in the CircuitForge data folder, because the page's own storage is lost with each session's port. Tests with a fresh profile must click `#welcomeSkip`. `#agentPanel` is shared by the introduction and the agents dialog and moves between them.
+- Palette commands with an id press that button, so they follow its disabled and hidden state. Shortcuts are caught before the editor's own keys: Shift+Alt+R would otherwise also rotate the selected part.
+- `installer/CircuitForge.iss` uses Inno Setup's dark style (needs 6.7 or later) with pictures from `installer/art`, drawn by `render.py`. The KiCad notice is on the first and Ready pages instead of a message box, and `setup-info.txt` is gone. `BuildReadyPage` replaces the standard text box with four rows beside `ready-*.png`; its row distance must match `ready.svg`. Setup shows the text box again whenever the page opens, so `FillReadyPage` hides it. SmokeTest builds create no shortcuts, because the desktop is a real folder even with a test profile.
+- `tests/onboarding_ui.py` covers the introduction, chooser, palette and shortcuts.
+- Verified on Windows at 125% scaling: 82 Rust tests, Clippy, and the Python tests onboarding_ui, agents_ui, live_project, installer, windows_package, studio, workspace, drafts, catalog_ui, copper_ui, vias_ui and part_tracks_ui. The setup pages and the file dialogs were also checked by eye in the real windows. Not tested: Windows 10, other scalings, high contrast and Linux.
+- Packaged as 0.4.4: root exe, both ZIPs and `CircuitForge-Setup-0.4.4.exe`. Set `CIRCUITFORGE_KICAD` for `tests/installer.py` and `tests/live_project.py`, because they use their own profile.
+
 ## Final board review | 24 December 2026
 
 - `core/src/board/loads.rs`: stated loads, IPC-2221 widths, via groups and connected copper area. Constants are at the top of the file. Findings join `validation.advisories`, so Design checks lists them.

@@ -19,53 +19,29 @@ fn hidden(bin: &str) -> Command {
     c.creation_flags(0x08000000);
     c
 }
-fn pick() -> Result<String> {
+/// Ask for a project to open. None when the user cancels.
+fn pick() -> Result<Option<String>> {
     #[cfg(windows)]
-    let out = hidden("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-STA",
-            "-Command",
-            r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-Add-Type -AssemblyName System.Windows.Forms
-$d=New-Object Windows.Forms.OpenFileDialog
-$d.Filter='KiCad board or project|*.kicad_pcb;*.kicad_pro;*.kicad_sch'
-if ($d.ShowDialog() -eq 'OK') { $d.FileName }"#,
-        ])
-        .output()?;
+    return crate::dialog::ask(crate::dialog::Ask::Open);
     #[cfg(not(windows))]
-    let out = Command::new("zenity")
-        .args([
-            "--file-selection",
-            "--file-filter=*.kicad_pcb *.kicad_pro *.kicad_sch",
-        ])
-        .output()?;
-    let file = String::from_utf8(out.stdout)?;
-    ensure!(!file.trim().is_empty(), "No board selected");
-    Ok(file.trim().to_owned())
+    zenity(&["--file-filter=*.kicad_pcb *.kicad_pro *.kicad_sch"])
 }
 /// Ask where to save a copy of a file. None when the user cancels.
 fn pick_save(name: &str) -> Result<Option<String>> {
     #[cfg(windows)]
-    let out = hidden("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-STA",
-            "-Command",
-            r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-Add-Type -AssemblyName System.Windows.Forms
-$d=New-Object Windows.Forms.SaveFileDialog
-$d.Filter='ZIP archive|*.zip'
-$d.FileName=$env:CF_SAVE_NAME
-$d.OverwritePrompt=$true
-if ($d.ShowDialog() -eq 'OK') { $d.FileName }"#,
-        ])
-        .env("CF_SAVE_NAME", name)
-        .output()?;
+    return crate::dialog::ask(crate::dialog::Ask::Save(name.to_owned()));
     #[cfg(not(windows))]
+    zenity(&[
+        "--save",
+        "--confirm-overwrite",
+        &format!("--filename={name}"),
+    ])
+}
+#[cfg(not(windows))]
+fn zenity(args: &[&str]) -> Result<Option<String>> {
     let out = Command::new("zenity")
-        .args(["--file-selection", "--save", "--confirm-overwrite"])
-        .arg(format!("--filename={name}"))
+        .arg("--file-selection")
+        .args(args)
         .output()?;
     let file = String::from_utf8(out.stdout)?;
     Ok(Some(file.trim().to_owned()).filter(|f| !f.is_empty()))
@@ -251,13 +227,18 @@ fn window_command(action: &str, title: &str, inner: (i32, i32)) -> Value {
 fn window_command(_: &str, _: &str, _: (i32, i32)) -> Value {
     json!({"ok": false})
 }
+/// Marks that this user has seen the introduction. Setup removes it on uninstall.
+const WELCOMED: &str = "welcome-seen";
 fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Result<Value> {
     let op = v["op"].as_str().context("action")?;
     if op == "open" {
         let file = match v["file"].as_str().unwrap_or_default() {
             // A second tab or refresh must not reset a live follower to the launch board.
             "default" if let Some(current) = p.as_ref() => return current.scene(),
-            "default" if initial.is_empty() => return Ok(json!({"empty":true})),
+            "default" if initial.is_empty() => {
+                let welcome = !crate::active::directory()?.join(WELCOMED).exists();
+                return Ok(json!({"empty":true,"welcome":welcome}));
+            }
             "default" => initial.to_owned(),
             "upgrade" => p
                 .as_ref()
@@ -281,7 +262,10 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
                 .to_string_lossy()
                 .into_owned()
             }
-            "pick" => pick()?,
+            "pick" => match pick()? {
+                Some(file) => file,
+                None => return Ok(json!({"cancelled":true})),
+            },
             "path" => v["path"].as_str().context("board path")?.to_owned(),
             _ => bail!("unknown source"),
         };
@@ -321,6 +305,16 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
         }
         return Ok(json!({"saved": dest}));
     }
+    if op == "welcome" {
+        // The page's own storage is lost with each session's port, so keep a file.
+        if v["seen"] == true {
+            let dir = crate::active::directory()?;
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(dir.join(WELCOMED), "")?;
+        }
+        let kicad = !cfg!(windows) || crate::project::cli().is_file();
+        return Ok(json!({"kicad":kicad}));
+    }
     if op == "agents" {
         return Ok(json!({"agents":crate::agents::list()?}));
     }
@@ -342,27 +336,35 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
     }
     #[cfg(windows)]
     if op == "pick_parent" {
-        let out = hidden("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-STA",
-                "-Command",
-                r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-Add-Type -AssemblyName System.Windows.Forms
-$d=New-Object Windows.Forms.FolderBrowserDialog
-if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }"#,
-            ])
-            .output()?;
-        return Ok(json!({"path":String::from_utf8(out.stdout)?.trim()}));
+        let start = v["parent"].as_str().unwrap_or_default().to_owned();
+        return Ok(json!({"path":crate::dialog::ask(crate::dialog::Ask::Folder(start))?}));
     }
     #[cfg(windows)]
-    if matches!(op, "reveal" | "kicad") {
+    if op == "projects_folder" {
+        let dir = crate::active::documents()?;
+        std::fs::create_dir_all(&dir)?;
+        // The shell does not accept forward slashes.
+        let dir = dir.to_string_lossy().replace('/', "\\");
+        Command::new("explorer.exe").arg(dir).spawn()?;
+        return Ok(json!({}));
+    }
+    #[cfg(windows)]
+    if matches!(op, "reveal" | "kicad" | "terminal") {
         let path = p.as_ref().context("Open a project first")?.path();
         let path = path.to_string_lossy();
         let path = Path::new(path.strip_prefix(r"\\?\").unwrap_or(&path));
         if op == "reveal" {
             Command::new("explorer.exe")
                 .arg(path.parent().unwrap())
+                .spawn()?;
+        } else if op == "terminal" {
+            use std::os::windows::process::CommandExt;
+            const NEW_CONSOLE: u32 = 0x10;
+            Command::new("powershell.exe")
+                .env_remove("CIRCUITFORGE_AI_KEY")
+                .arg("-NoLogo")
+                .current_dir(path.parent().unwrap())
+                .creation_flags(NEW_CONSOLE)
                 .spawn()?;
         } else {
             Command::new(crate::project::cli().with_file_name("kicad.exe"))
@@ -608,7 +610,9 @@ fn serve(
                     "\n",
                     include_str!("../ui/copper.js"),
                     "\n",
-                    include_str!("../ui/chat.js")
+                    include_str!("../ui/chat.js"),
+                    "\n",
+                    include_str!("../ui/welcome.js")
                 )
                 .to_string(),
             ),
