@@ -114,19 +114,18 @@ fn deterministic_overrides_preserve_unlisted_parts() -> anyhow::Result<()> {
 }
 
 #[test]
-fn forty_parts_fit_and_the_limit_is_enforced() -> anyhow::Result<()> {
+fn forty_parts_fit_and_a_full_board_is_reported() -> anyhow::Result<()> {
     let pcb = layout(40, &[])?;
     assert_eq!(
         board::pads(&pcb)?["footprints"].as_array().unwrap().len(),
         40
     );
     assert_eq!(pcb, layout(40, &[])?);
-    assert!(
-        layout(41, &[])
-            .unwrap_err()
-            .to_string()
-            .contains("40 symbols")
-    );
+    // More than the slots of the blank area hold.
+    let message = layout(160, &[]).unwrap_err().to_string();
+    assert!(message.contains("larger board"), "{message}");
+    let message = layout(201, &[]).unwrap_err().to_string();
+    assert!(message.contains("1 to 200 symbols"), "{message}");
     Ok(())
 }
 

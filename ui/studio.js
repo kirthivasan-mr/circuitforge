@@ -32,7 +32,7 @@ function initStudio(file) {
       file,
       root,
       defs: new Map([...model.library, ...d.defs].map((d) => [d.lib, d])),
-      symbols: d.symbols.map((p) => ({ ...p, angle: norm(p.angle) })),
+      symbols: d.symbols.map((p) => ({ ...p, angle: norm(p.angle), home: { xy: p.xy, angle: norm(p.angle) } })),
       wires: d.wires,
       notes: d.annotations,
     }))
@@ -143,7 +143,7 @@ function routeData(g) {
     net: g.net,
     layer: g.layer,
     width_nm: nm(g.width),
-    vias: (g.vias || []).map((v) => ({ point: v.point, size_nm: nm(v.size), drill_nm: nm(v.drill) })),
+    vias: (g.vias || []).map((v) => ({ point: v.point, size_nm: nm(v.size), drill_nm: nm(v.drill), to: v.to })),
   };
 }
 const otherSide = (layer) => (layer === 'F.Cu' ? 'B.Cu' : 'F.Cu');
@@ -153,10 +153,10 @@ function legs(r) {
   const out = [];
   let from = 0,
     layer = r.layer;
-  for (const { point } of r.vias || []) {
+  for (const { point, to } of r.vias || []) {
     out.push({ layer, points: r.points.slice(from, point + 1) });
     from = point;
-    layer = otherSide(layer);
+    layer = to || otherSide(layer);
   }
   return [...out, { layer, points: r.points.slice(from) }];
 }
@@ -165,7 +165,7 @@ function makeDraft() {
   return {
     revision,
     layout: generated?.digest,
-    moves: edits().map((p) => ({ revision, id: p.id, x_nm: nm(p.x), y_nm: nm(p.y), turns: p.turns })),
+    moves: edits().map((p) => ({ revision, id: p.id, x_nm: nm(p.x), y_nm: nm(p.y), turns: p.turns, tracks: 'keep' })),
     routes: routes.map(routeData),
     copper: copperCount() ? copperData() : undefined,
     sheets: sheetChanges(),
@@ -258,6 +258,20 @@ function autosave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 600);
 }
+// Undo steps kept with the draft: each state once, newest first, while they fit.
+const HISTORY_BYTES = 4e6;
+function savedHistory() {
+  const states = [],
+    labels = [];
+  let size = 0;
+  for (const op of [...past].reverse()) {
+    size += JSON.stringify(op.from).length;
+    if (size > HISTORY_BYTES) break;
+    states.unshift(op.from);
+    labels.unshift(op.label);
+  }
+  return { states, labels };
+}
 async function saveNow() {
   saveTimer = null;
   if (recovering || following || !model) return;
@@ -275,6 +289,7 @@ async function saveNow() {
           starter: generated ? starter : null,
           defs,
           labels: past.map((op) => op.label),
+          history: savedHistory(),
           exported: exportedTo,
         },
         (k, v) => (v instanceof Path2D || k.startsWith('_') ? undefined : v),
@@ -327,7 +342,12 @@ async function offerRecovery() {
     invalidate();
     return say('The saved draft does not match this project and was left on disk: ' + e.message);
   }
-  past = [{ from, to: snapshot(), label: 'Restored draft (' + n + (n === 1 ? ' edit)' : ' edits)') }];
+  const { states = [], labels = [] } = d.history || {},
+    steps = [...states, snapshot()];
+  past = labels.map((label, i) => ({ label, from: steps[i], to: steps[i + 1] }));
+  // Steps that were not kept can still be undone together.
+  if (past.length < n || !past.length)
+    past.unshift({ from, to: steps[0], label: 'Restored draft (' + n + (n === 1 ? ' edit)' : ' edits)') });
   future = [];
   exportedTo = d.exported || null;
   recovering = false;
@@ -442,7 +462,10 @@ function studioControls() {
   $('delete').hidden = !sch && !picked.size;
   $('delete').disabled = busy || !(sch ? wire || editableSymbol() : picked.size && !pickedItems().some(fixedCopper));
   $('value').disabled = $('editValue').querySelector('button').disabled = busy || !editableSymbol();
-  $('width').disabled = $('copper').disabled = !!line;
+  $('width').disabled = !!line;
+  $('copper').disabled = !!line && $('copper').options.length < 3;
+  $('flip').hidden = sch;
+  $('flip').disabled = busy || sch || !!preview?.copper || !active(chosen);
   $('via').disabled = busy || sch || !line;
   $('via').classList.toggle('on', !!line?.armed);
   $('provider').disabled = $('settings').disabled = busy;
@@ -707,18 +730,10 @@ function pathLine(points, color, width = 0.22) {
   c.lineWidth = Math.max(width, 1 / S);
   c.stroke();
 }
-function label(pt, text, color, size = 1.3, align = 'center') {
-  if (size * S < 3.2) return;
-  c.font = '500 ' + size + 'px Consolas,monospace';
-  c.textAlign = align;
-  c.fillStyle = color;
-  c.fillText(text, ...pt);
-}
 function drawSymbol(p) {
   const def = defFor(p),
     [x, y] = p.xy,
-    main = p === symbol ? '#4cc2ff' : '#f6c47b',
-    artBounds = [];
+    main = p === symbol ? '#4cc2ff' : '#f6c47b';
   const pins = pinsOf(p);
   if (p === symbol) {
     const dx = Math.max(3.6, ...pins.map((k) => Math.abs(k.xy[0] - x) + 0.65)),
@@ -737,8 +752,6 @@ function drawSymbol(p) {
   for (const g of def?.art || []) {
     if (g.unit && g.unit !== p.unit) continue;
     const pts = g.points.map((pt) => local(p, pt));
-    if (g.kind === 'circle') artBounds.push([pts[0][0] + g.radius, pts[0][1] - g.radius]);
-    else artBounds.push(...pts);
     c.lineWidth = Math.max(0.22, 1 / S);
     c.strokeStyle = main;
     if (g.kind === 'rectangle') {
@@ -766,40 +779,7 @@ function drawSymbol(p) {
     const dx = k.end[0] - k.xy[0], dy = k.end[1] - k.xy[1];
     if (k.length) pathLine([k.xy, k.end], main);
     if (!power || mode === 'route') circle(...k.xy, Math.max(0.22, 1.5 / S), mode === 'route' ? '#fff' : '#80cde2');
-    if (power || S <= 7 || !k.length) continue;
-    const vertical = Math.abs(dy) > Math.abs(dx);
-    const sign = Math.sign(vertical ? dy : dx);
-    const offset = def.pin_name_offset ?? 0;
-    c.save();
-    c.translate(...k.end);
-    if (vertical) c.rotate(-Math.PI / 2);
-    const side = vertical ? -sign : sign;
-    if (def.show_pin_numbers !== false)
-      label([-side * k.length / 2, -0.35], k.number, '#a4bdda', 0.82);
-    if (def.show_pin_names !== false && k.name && k.name !== '~') {
-      const name = k.name.replaceAll(/~\{([^}]*)\}/g, (_, text) => [...text].map(ch => ch + '\u0305').join(''));
-      const inside = offset > 0;
-      const start = side * (inside ? Math.max(offset, 0.45) : -k.length / 2);
-      label([start, inside ? 0.3 : 1.1], name, '#d5dfec', 0.85,
-        inside ? (side > 0 ? 'left' : 'right') : 'center');
-    }
-    c.restore();
   }
-  if (power) {
-    const at = local(p, def?.value_position || [0, 3.2]);
-    const align = Math.abs(at[0] - x) > Math.abs(at[1] - y) ? (at[0] < x ? 'right' : 'left') : 'center';
-    label([at[0], at[1] + 0.42], p.value, '#8bb5df', 1.25, align);
-    return;
-  }
-  const visible = pins.filter(k => !k.hidden);
-  const extents = [...artBounds, ...visible.map(k => k.xy)];
-  const vertical = p.angle % 180 !== 0 && visible.length <= 2;
-  const top = Math.min(y - 2, ...extents.map(pt => pt[1]));
-  const right = Math.max(x + 2, ...extents.map(pt => pt[0]));
-  const textX = vertical ? right + 1.2 : x;
-  const textY = vertical ? y : top - 1.25;
-  label([textX, textY - 1.65], p.ref, '#e5f2ff', 1.45, vertical ? 'left' : 'center');
-  label([textX, textY], p.value, '#8bb5df', 1.25, vertical ? 'left' : 'center');
 }
 function drawSheet() {
   for (const w of sheet.wires)
@@ -831,7 +811,6 @@ function drawSheet() {
       c.strokeStyle = '#79a9e6';
       c.lineWidth = 0.24;
       c.strokeRect(x, y, ...n.size);
-      label([x, y - 1], n.text, '#adcfff', 1.65, 'left');
     } else if (n.kind === 'no_connect') {
       pathLine(
         [
@@ -847,12 +826,15 @@ function drawSheet() {
         ],
         '#96acda',
       );
-    } else label([x, y - 0.45], n.text.slice(0, 80), n.kind === 'text' ? '#a9b9cf' : '#9cd6fa', 1.15, 'left');
+    }
   }
   for (const p of sheet.symbols) drawSymbol(p);
+  drawText(sheetText(sheet));
   if (placing && pointer) {
     c.globalAlpha = 0.7;
-    drawSymbol({ ...placing, xy: pointer });
+    const ghost = { ...placing, xy: pointer };
+    drawSymbol(ghost);
+    drawText(sheetText({ symbols: [ghost] }));
     c.globalAlpha = 1;
   }
   drawRubber();
@@ -1008,17 +990,32 @@ function dropVia(at = pointer) {
   if (target && !target.track) return say('Move away from the pad or via first. A via needs its own spot.');
   if (line.vias.some((v) => same(line.points[v.point], pt))) return say('There is already a via here.');
   line.points.push(...bend(last, pt, false).slice(1));
-  const v = { point: line.points.length - 1, ...viaSize(line.net) };
+  const v = { point: line.points.length - 1, ...viaSize(line.net) },
+    side = otherSide($('copper').value);
+  if (line.to && line.to !== side) v.to = line.to;
   line.vias.push(v);
   line.armed = false;
-  $('copper').value = otherSide($('copper').value);
+  line.to = null;
+  $('copper').value = v.to || side;
   studioControls();
   paint();
   say('Via ' + v.size + ' / ' + v.drill + ' mm · now on ' + $('copper').value + ' · Enter ends the track here');
 }
+// Choosing another layer while routing puts a via there at the next click.
+$('copper').onchange = () => {
+  if (!line || sch) return paint();
+  const now = legs(line).at(-1).layer,
+    to = $('copper').value;
+  $('copper').value = now;
+  line.to = to === now ? null : to;
+  line.armed = !!line.to;
+  studioControls();
+  if (line.to) say('Click where the via to ' + line.to + ' goes');
+};
 $('via').onclick = () => {
   if (!line) return;
   line.armed = !line.armed;
+  line.to = null;
   studioControls();
   say(line.armed ? 'Click where the via goes' : line.net + ' on ' + $('copper').value);
 };
@@ -1226,6 +1223,12 @@ canvas.oncontextmenu = (e) => {
   e.preventDefault();
   cancelTool();
 };
+// New parts go on the root sheet or on a sheet used once directly below it.
+function takesParts(doc) {
+  if (!doc || doc.root) return !!doc;
+  const root = docs.find((d) => d.root);
+  return root?.notes.filter((n) => n.kind === 'sheet' && n.file === doc.file).length === 1;
+}
 function newSymbol(def, ref, value, xy, angle = 0) {
   const names = docs.flatMap((d) => d.symbols.map((p) => p.ref)).concat(parts.map((p) => p.ref));
   if (!ref) {
@@ -1420,7 +1423,7 @@ async function browse(offset = 0) {
           );
         } else {
           if (generated) return say('Undo Create layout before placing new parts.');
-          const root = docs.find((d) => d.root);
+          const root = takesParts(sheet) ? sheet : docs.find((d) => d.root);
           if (!root) return say('Choose Open project → New circuit to start a schematic.');
           if (!sch || sheet !== root) setView(true, root);
           cancelTool();

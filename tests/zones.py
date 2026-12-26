@@ -184,18 +184,12 @@ try:
     assert filled(centre, solid), "solid connection should fill over the pad"
     assert v["zones"]["zones"][0]["fill"]["area_mm2"] > thermal_area
 
-    # No pad connection: the fill avoids the pads, so GND is left open and blocked.
+    # No pad connection: the fill avoids the pads, so GND is left open, which is marked.
     none = draft(
         routes=[by_net[signal]], zones=[zone(gnd, plane, pad_connection="none")], **args
     )
     v = none["validation"]
-    assert not v["allowed"] and v["unrouted"] > 0, v
-    assert "error" in tool(
-        "cf_transaction",
-        action="commit",
-        transaction=none["transaction"],
-        digest=none["digest"],
-    )
+    assert v["routing"] == "not routed" and v["unrouted"] > 0, v
 
     # Isolated islands: the signal track splits this zone in two, and only the
     # left half holds a GND track.

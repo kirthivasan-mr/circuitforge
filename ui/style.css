@@ -1703,3 +1703,39 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
 #commands kbd {
   margin-left: 6px;
 }
+
+/* Agent draft kept on screen, check progress, export choices */
+#followBadge button {
+  pointer-events: auto;
+  padding: 3px 10px;
+}
+#followBadge.waiting .pulse {
+  animation: none;
+  background: var(--muted);
+}
+#stopCheck {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+}
+#fabExport label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+#fabExport input {
+  width: auto;
+}
+#fabIssues {
+  max-height: 32vh;
+  overflow: auto;
+  margin: 12px 0;
+}
+#fabIssues .issue {
+  margin: 4px 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--accent);
+}

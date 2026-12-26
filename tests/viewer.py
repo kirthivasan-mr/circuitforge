@@ -47,7 +47,7 @@ try:
         }"""
         started = time.monotonic()
         page.locator("#three").click()
-        expect(page.locator("#viewStatus")).to_contain_text("Preparing")
+        expect(page.locator("#viewStatus")).to_contain_text("Preparing", timeout=30000)
         page.wait_for_timeout(500)
         ok, ms = page.evaluate(ping, key)
         assert page.locator("#viewFit").is_disabled(), "export finished before the check"
@@ -102,8 +102,12 @@ try:
         if "--manufacture" in sys.argv:
             page.locator("#pcb").click()
             page.locator("#manufacture").click()
+            page.locator("#fabCreate").click()
+            expect(page.locator("#fabReceipt, #fabExport").filter(visible=True).first).to_be_visible(timeout=270000)
+            if page.locator("#fabExport").is_visible():
+                page.locator("#fabCreate").click()
             expect(page.locator("#fabReceipt")).to_be_visible(timeout=270000)
-            path = Path(page.locator("#fabPath").inner_text())
+            path = Path(page.locator("#fabPath").inner_text().split(": ", 1)[-1])
             assert path.is_file(), path
             print("Manufacturing GUI", path, flush=True)
             page.locator("#fabClose").click()

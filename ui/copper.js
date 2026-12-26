@@ -503,3 +503,74 @@ function drawPicked() {
       lay(palette[g.layer] || '#927ed3', g.width);
     }
 }
+
+// Copper that a drag brings too close to another net. KiCad decides on saving;
+// this only warns while the part, track or via can still go elsewhere.
+function clearanceOf() {
+  const base = (model.rules?.net_settings?.classes || []).find((k) => k.name === 'Default');
+  return Math.max(base?.clearance ?? 0.2, model.rules?.design?.min_clearance || 0);
+}
+function gap([a, b], [p, q]) {
+  const near = ([x, y], [[u, v], [m, n]]) => {
+    const dx = m - u,
+      dy = n - v,
+      t = Math.max(0, Math.min(1, ((x - u) * dx + (y - v) * dy) / (dx * dx + dy * dy || 1))),
+      at = [u + dx * t, v + dy * t];
+    return { d: Math.hypot(x - at[0], y - at[1]), at };
+  };
+  const cross = (o, m, n) => (m[0] - o[0]) * (n[1] - o[1]) - (m[1] - o[1]) * (n[0] - o[0]),
+    [k, l, m, n] = [cross(a, b, p), cross(a, b, q), cross(p, q, a), cross(p, q, b)];
+  if (k * l < 0 && m * n < 0) return { d: 0, at: [p[0] + ((q[0] - p[0]) * k) / (k - l), p[1] + ((q[1] - p[1]) * k) / (k - l)] };
+  return [near(a, [p, q]), near(b, [p, q]), near(p, [a, b]), near(q, [a, b])].reduce((x, y) => (y.d < x.d ? y : x));
+}
+function conflicts(from) {
+  const old = new Set(from.copper.added),
+    moved = [
+      ...Object.entries(copper.changed).filter(([id, g]) => g && from.copper.changed[id] !== g).map(([, g]) => g),
+      ...copper.added.filter((g) => !old.has(g)),
+    ];
+  if (!moved.length) return [];
+  const clear = clearanceOf(),
+    own = new Set(moved.map((g) => g.id)),
+    pairs = (g) => (isVia(g) ? [[g.xy, g.xy]] : g.points.slice(1).map((p, i) => [g.points[i], p])),
+    wide = (g) => (isVia(g) ? g.size : g.width) / 2,
+    out = [];
+  for (const g of moved) {
+    const reach = wide(g) + clear - 1e-4;
+    for (const o of liveCopper().all) {
+      if (own.has(o.id) || o.net === g.net || !(isVia(o) || isVia(g) || o.layer === g.layer)) continue;
+      for (const s of pairs(g))
+        for (const t of pairs(o)) {
+          const hit = gap(s, t);
+          if (hit.d < reach + wide(o)) out.push(hit.at);
+        }
+    }
+    for (const p of parts)
+      for (const pad of p.pads) {
+        if ((pad.net && pad.net === g.net) || !(pad.through || isVia(g) || p.layer === g.layer)) continue;
+        const mid = [p.x + pad.dx, p.y + pad.dy];
+        for (const [a, b] of pairs(g)) {
+          const t = Math.max(0, Math.min(1, ((mid[0] - a[0]) * (b[0] - a[0]) + (mid[1] - a[1]) * (b[1] - a[1])) /
+            ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 || 1)));
+          const at = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          if (onPad(p, pad, ...at, reach)) out.push(at);
+        }
+      }
+  }
+  return out;
+}
+let warned = false;
+function drawConflicts() {
+  const from = !sch && (drag?.follow?.from || (drag?.copper && drag.from)),
+    found = from ? conflicts(from) : [];
+  for (const [x, y] of found.slice(0, 200)) {
+    c.strokeStyle = '#ff4d4d';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(X + x * S, Y + y * S, 9, 0, Math.PI * 2);
+    c.stroke();
+  }
+  if (found.length) say('Closer than ' + clearanceOf() + ' mm to other copper');
+  else if (warned) $('hint').textContent = '';
+  warned = found.length > 0;
+}

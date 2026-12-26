@@ -1,0 +1,4 @@
+# The version the program is built and tested with. Raise it on purpose.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

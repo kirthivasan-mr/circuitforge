@@ -133,7 +133,7 @@ function pinTarget(key, pcb, layer) {
   return { xy: coord(p.x + k.dx, p.y + k.dy), net: k.net };
 }
 function placePart(name, ref, value, pt, angle = 0) {
-  required(sheet?.root, 'Choose Open project → New circuit or switch to the root schematic.');
+  required(takesParts(sheet), 'Choose Open project → New circuit, or switch to the root sheet or a sheet used once below it.');
   const def = model.library.find((d) => d.lib === 'CircuitForge:' + name);
   required(def && [0, 90, 180, 270].includes(angle), 'Unknown part or unsupported rotation.');
   required(
@@ -149,7 +149,7 @@ function placePart(name, ref, value, pt, angle = 0) {
 }
 function template(name) {
   required(['divider', 'filter', 'led'].includes(name), 'Unknown template.');
-  required(sheet?.root, 'Start a New circuit or select the root sheet.');
+  required(takesParts(sheet), 'Start a New circuit or select the root sheet.');
   const xs = sheet.symbols.map((p) => p.xy[0]).concat(sheet.wires.flatMap((w) => w.points.map((p) => p[0])));
   const x = xs.length ? mm(Math.ceil((Math.max(...xs) + 20) / 1.27) * 1.27) : 101.6;
   const pt = (dx, dy) => coord(x + dx, 76.2 + dy);
@@ -203,7 +203,7 @@ function executeAction(a) {
     }
     if (pcb) {
       required(
-        ['F.Cu', 'B.Cu'].includes(layer) && Number.isFinite(width) && width >= 0.01 && width <= 10,
+        [...$('copper').options].some((o) => o.value === layer) && Number.isFinite(width) && width >= 0.01 && width <= 10,
         'Unsupported layer or track width.',
       );
       required(start.net && start.net === end.net, 'PCB pads must share a named net.');
@@ -300,7 +300,7 @@ function context(message) {
       p.angle_deg,
       p.pads.slice(0, 20).map((k) => [k.number, k.net, mm(p.x + k.dx), mm(p.y + k.dy)]),
     ]),
-    rootSheet: sheet?.root,
+    rootSheet: takesParts(sheet),
     symbols: sheet
       ? refs(sheet.symbols, symbol).map((p) => [
           p.ref,
@@ -317,6 +317,16 @@ function context(message) {
     draftRoutes: routes.slice(-20),
     pending: pendingCount(),
   };
+}
+// Chat edits stay in the draft. The user starts the checks, and saves.
+function offerCheck(reply) {
+  document.querySelectorAll('#messages .check').forEach((b) => b.remove());
+  const b = el('button', 'Run design checks', 'check');
+  b.onclick = () => {
+    b.remove();
+    task('Running KiCad design checks…', checkDesign);
+  };
+  reply.append(document.createElement('br'), b);
 }
 $('prompt').onkeydown = (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
@@ -381,6 +391,7 @@ $('send').onsubmit = (e) => {
             ' · Review Changes or undo.'
           : '');
       conversation.push({ message, reply: reply.textContent.slice(0, 1500) });
+      if (plan.actions.length && pendingCount()) offerCheck(reply);
     } catch (err) {
       reply.classList.add('bad');
       reply.textContent = err.message;

@@ -1,5 +1,6 @@
 """Check the scratch DRC policy on a copy of an older generated board."""
 
+import lab  # noqa: F401
 import json
 import shutil
 import subprocess

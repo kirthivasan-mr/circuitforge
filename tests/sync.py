@@ -1,5 +1,6 @@
 """Use the routed regulator fixture (tests/fixture.py) as a disposable PCB."""
 
+import lab  # noqa: F401
 import json
 import shutil
 import subprocess

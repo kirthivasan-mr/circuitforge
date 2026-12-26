@@ -52,11 +52,16 @@ Then ask your agent something like *"Build a USB-C powered LED circuit in Circui
 
 ## Known limits
 
-- Parts cannot be flipped to the other side of the board. Parts with their own zones, text boxes, groups or dimensions can move but not rotate.
-- Tracks follow parts that you move, but not yet parts that an agent moves.
-- Current and heat checks are estimates from the loads you or the agent state, not a thermal simulation.
-- Nested and repeated schematic sheets have limited editing.
-- The desktop window is Windows only. The command line and MCP server have also run on Linux.
+- **Files.** Boards must be in KiCad 9 or 10 format to be edited. Older ones can be viewed, and the app can upgrade a copy.
+- **Export.** The manufacturing ZIP needs a board without DRC or ERC errors and without open connections. You are asked to confirm other findings first, such as overlapping silkscreen, a distant capacitor or a missing courtyard.
+- **Autorouter.** It uses a fixed 0.05 mm grid, up to 2,048 pads, and 2, 4, 6 or 8 copper layers. Very large boards are refused. It makes no blind or buried vias and no curved tracks. A pad it cannot reach is reported as missed.
+- **Starter layout.** Up to 200 parts on an empty board. Library parts need a verified package.
+- **Flipping.** Parts with dimensions, tables, images or custom pad stacks have to be flipped in KiCad. Tracks do not follow a flipped part.
+- **Tracks.** Dragging shows where copper gets too close, but does not avoid it. Curved tracks can only be deleted.
+- **Schematic.** New parts go on the root sheet or on a sheet used once directly below it. Deeper and repeated sheets have limited editing.
+- **Current and heat** figures are estimates from the loads you or the agent state. There is no thermal or SPICE simulation.
+- **Platforms.** CircuitForge is made for Windows. Linux is planned next. The command line and MCP server of an earlier version have run there.
+- **Signing.** The setup is not digitally signed, so Windows may show a warning.
 
 ## Build from source
 
@@ -67,7 +72,7 @@ cargo build --release --locked
 cargo test --release --locked --workspace
 ```
 
-The program is `target/release/circuitforge.exe`. The workflow tests also need KiCad 10, Chrome, Python 3.11 or later and `pip install playwright`. They keep their temporary projects in `.lab`:
+The program is `target/release/circuitforge.exe`. The workflow tests also need KiCad 10, Chrome, Python 3.11 or later and `pip install playwright`. They make temporary projects in `.lab` and delete them when the test passes (set `CIRCUITFORGE_KEEP_LAB=1` to keep them):
 
 ```powershell
 mkdir .lab

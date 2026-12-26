@@ -1,4 +1,5 @@
 """Verify incremental routing on a disposable copy of the four-layer logger."""
+import lab  # noqa: F401
 import json
 from pathlib import Path
 import re
@@ -42,7 +43,9 @@ draft = invoke("draft", revision=invoke("inspect")["revision"], autoroute=option
 check = draft["validation"]
 assert check["allowed"] and check["unrouted"] == 0, check
 stats = check["autoroute"]
-assert stats["preserved"] == {"segments": len(track.findall(partial)), "vias": len(via.findall(partial))}, stats
+# The report also counts arcs and off-grid items. Only these two matter here.
+kept = {k: stats["preserved"][k] for k in ("segments", "vias")}
+assert kept == {"segments": len(track.findall(partial)), "vias": len(via.findall(partial))}, stats
 if not keep_usb:
     assert stats["segments"] == 1 and stats["vias"] == 0, stats
 else:

@@ -6,6 +6,10 @@ stage()
 exe=Path('CircuitForge.exe')
 # Optional binary path, for a build outside target/release.
 binary=Path(sys.argv[1] if len(sys.argv)>1 else 'target/release/circuitforge.exe')
+# The icon is a PNG inside the program. A build without windres has none.
+icon=Path('assets/icon.ico').read_bytes()
+size,start=(int.from_bytes(icon[a:a+4],'little') for a in (14,18))
+assert icon[start:start+size] in binary.read_bytes(),'This build has no icon. Install windres (MinGW binutils) and build again.'
 if not exe.exists() or exe.read_bytes()!=binary.read_bytes():
     shutil.copy2(binary,exe)
 meta=json.loads(subprocess.check_output(['cargo','metadata','--offline','--locked','--format-version','1','--filter-platform','x86_64-pc-windows-gnu']))
@@ -30,7 +34,7 @@ Path('THIRD-PARTY.txt').write_text('\n\n'.join(notices),encoding='utf8')
 def files(*roots):
     return [p for d in roots for p in Path(d).rglob('*') if p.is_file() and p.suffix not in ('.lck','.kicad_prl','.pyc') and '__pycache__' not in p.parts]
 shared=[Path('README.md'),Path('LICENSE'),Path('THIRD-PARTY.txt'),Path('docs/PHASE2.md'),Path('docs/WORKSPACE.md')]+files('samples/Divider','samples/Blank','samples/Probe','samples/TinyTapeout')
-source=files('src','tests','core','ui','experiments','vendor','assets','installer','docs')+list(Path().glob('*.md'))+list(map(Path,['Cargo.lock','Cargo.toml','.gitignore','build.rs']))
+source=files('src','tests','core','ui','experiments','vendor','assets','installer','docs')+list(Path().glob('*.md'))+list(map(Path,['Cargo.lock','Cargo.toml','.gitignore','build.rs','rust-toolchain.toml','.github/workflows/ci.yml']))
 for name,items in [('CircuitForge-Windows.zip',[exe]),('CircuitForge-Agent-Source.zip',source)]:
     entries=sorted(set(shared+items))
     with zipfile.ZipFile(name,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:

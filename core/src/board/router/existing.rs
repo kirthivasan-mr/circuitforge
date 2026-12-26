@@ -271,7 +271,10 @@ pub(super) fn reserve(
                         }
                     }
                 }
-                if gap < via_r as f64 {
+                if it.via && gap < (it.half + s.via / 2 + 2000) as f64 {
+                    // Holes of one net need their distance as well.
+                    cell.via = WALL
+                } else if gap < via_r as f64 {
                     merge(&mut cell.via, it.net)
                 }
             }

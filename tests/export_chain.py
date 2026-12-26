@@ -1,5 +1,6 @@
 """Exercise 30 actual checked commits, including a legacy parent, on Windows."""
 
+import lab  # noqa: F401
 import json
 import shutil
 import subprocess

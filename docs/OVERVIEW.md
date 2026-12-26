@@ -26,11 +26,11 @@ A passing check does not establish electrical or manufacturing readiness.
 | Area | Working | Limits |
 |---|---|---|
 | PCB view | Pan, zoom, net highlighting, search, layer visibility, grid snapping | Some pad, text and zone geometry is approximate. The 3D tab shows the saved board. |
-| PCB editing | Move and quarter-turn eligible footprints. Draw straight and 45° tracks on front or back copper with chosen width, snapping to pads and vias. Select, delete, drag and resize saved tracks and vias. | Up to 128 unlocked, ungrouped front or back footprints per draft. Parts cannot be flipped to the other side. Tracks follow moved footprints in the workspace but not in agent drafts. Dragging copper does not avoid obstacles. Curved, locked and grouped copper cannot be moved. The source draft API adds through vias and ground or power zones filled by KiCad. |
-| Schematic | Browse sheets. Place, move, rotate (90°), delete and revalue symbols. Draw and delete wires. | New parts go on the root sheet. Direct child sheets have limited edits. Nested and repeated sheets are limited. |
+| PCB editing | Move and quarter-turn eligible footprints. Flip them to the other side. Draw straight and 45° tracks on any copper layer with chosen width, snapping to pads and vias. Select, delete, drag and resize saved tracks and vias. | Up to 128 unlocked, ungrouped front or back footprints per draft. Tracks follow moved footprints, but not flipped ones. Dragging copper shows conflicts but does not avoid them. Curved, locked and grouped copper cannot be moved. The source draft API adds through vias and ground or power zones filled by KiCad. |
+| Schematic | Browse sheets. Place, move, rotate (90°), delete and revalue symbols. Draw and delete wires. | New parts go on the root sheet or a sheet used once directly below it. Nested and repeated sheets are limited. |
 | Library | 15 built-in symbols. Search project symbols and footprints. | Searches installed KiCad libraries (0.3.2). |
-| Schematic to PCB | Starter layout and linked updates in source | Only for the empty Blank board, one sheet, 1–40 single-unit parts with verified packages in source. Defaults group connected parts. Agents can set front footprint positions and rotations. Use Update PCB to preview changes on supported linked boards. |
-| History | Undo and redo across both views, one entry per gesture or chat turn | 100 entries held in memory. Pending drafts autosave and are offered back after a crash or refresh as one undo step. |
+| Schematic to PCB | Starter layout and linked updates in source | Only for an empty board and up to 200 parts with verified packages. Defaults group connected parts. Agents can set front footprint positions and rotations. Use Update PCB to preview changes on supported linked boards. |
+| History | Undo and redo across both views, one entry per gesture or chat turn | 100 entries. Pending drafts autosave with their history and are offered back after a crash or refresh. |
 
 ### Integrated AI chat
 

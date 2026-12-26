@@ -12,6 +12,14 @@ pub(super) struct Land {
     pub mask: u8,
     pub net: String,
     pub plated: bool,
+    /// Exact outline of a pad that is not at a quarter turn. `lo` and `hi`
+    /// are its outer bounds.
+    pub tilt: Option<Tilt>,
+}
+pub(super) struct Tilt {
+    pub angle: f64,
+    pub mid: [i64; 2],
+    pub half: [i64; 2],
 }
 pub(super) struct Keepout {
     pub mask: u8,
@@ -48,6 +56,8 @@ pub struct Design {
     pub(super) pads: Vec<Land>,
     pub(super) keepouts: Vec<Keepout>,
     pub(super) clearance: i64,
+    /// Narrowest track the board rules allow.
+    pub(super) least: i64,
     pub(super) edge: i64,
     pub dsn: String,
     pub access_windows: usize,
@@ -81,23 +91,6 @@ fn um(n: i64) -> String {
 }
 fn xy([x, y]: [i64; 2]) -> String {
     format!("{} {}", um(x), um(-y))
-}
-fn rotate([x, y]: [i64; 2], angle: &str) -> Result<[i64; 2]> {
-    let a = if angle.is_empty() {
-        0.
-    } else {
-        angle.parse::<f64>()?
-    };
-    ensure!(
-        a.is_finite() && a.abs() <= 360. && a % 90. == 0.,
-        "unsupported rotation"
-    );
-    Ok(match (a as i32).rem_euclid(360) {
-        0 => [x, y],
-        90 => [y, -x],
-        180 => [-x, -y],
-        _ => [-y, x],
-    })
 }
 fn layers(n: &Node, count: usize) -> Result<Vec<&'static str>> {
     let names: Vec<_> = n
@@ -242,10 +235,16 @@ pub(super) fn geometry<const EXPORT: bool>(
         keepout::<EXPORT>(&mut structure, &mut keepouts, z, count)?;
     }
     for (i, f) in b.all("footprint").enumerate() {
+        // Saved coordinates of a part on the back are already mirrored.
         ensure!(
-            f.field("layer") == "F.Cu" && !has_outline(f),
+            matches!(f.field("layer"), "F.Cu" | "B.Cu")
+                && (!EXPORT || f.field("layer") == "F.Cu" && !has_outline(f)),
             "unsupported footprint"
         );
+        let name = f
+            .all("property")
+            .find(|v| v.arg(1) == "Reference")
+            .map_or("", |v| v.arg(2));
         for z in f.all("zone") {
             keepout::<EXPORT>(&mut structure, &mut keepouts, z, count)?;
         }
@@ -261,15 +260,24 @@ pub(super) fn geometry<const EXPORT: bool>(
         }
         for (j, p) in f.all("pad").enumerate() {
             let ls = layers(p, count)?;
-            if ls.is_empty() && p.arg(2) == "smd" {
+            if ls.is_empty() && matches!(p.arg(2), "smd" | "connect") {
                 continue;
             }
             ensure!(
-                !ls.is_empty() && matches!(p.arg(2), "smd" | "thru_hole" | "np_thru_hole"),
-                "unsupported pad type"
+                !ls.is_empty()
+                    && matches!(p.arg(2), "smd" | "connect" | "thru_hole" | "np_thru_hole"),
+                "unsupported pad type {} on {name}.{}",
+                p.arg(2),
+                p.arg(1)
             );
             let pa = child(p, "at")?;
-            let mut center = rotate(pos(pa)?, at.arg(3))?;
+            let (turn, angle) = (degrees(at)?, degrees(pa)?);
+            ensure!(
+                !EXPORT || turn % 90. == 0. && angle % 90. == 0.,
+                "unsupported rotation"
+            );
+            let square = angle % 90. == 0.;
+            let mut center = turned(pos(pa)?, turn);
             let [w, h] = pos(child(p, "size")?)?;
             ensure!(
                 w > 0
@@ -278,33 +286,72 @@ pub(super) fn geometry<const EXPORT: bool>(
                         p.arg(3),
                         "circle" | "rect" | "roundrect" | "oval" | "custom"
                     ),
-                "unsupported pad geometry"
+                "unsupported pad shape {} on {name}.{}",
+                p.arg(3),
+                p.arg(1)
             );
             let mut a = [-((w + 1) / 2), -((h + 1) / 2)];
             let mut c = [-a[0], -a[1]];
             // Conservative bounds include the anchor and all filled polygon primitives.
             if p.arg(3) == "custom" {
                 for g in child(p, "primitives")?.kids.iter().skip(1) {
+                    let line = match g.field("width") {
+                        "" => 0,
+                        text => nm(text)?,
+                    };
+                    let mut r = (line + 1) / 2;
+                    let points = match g.tag() {
+                        "gr_poly" => child(g, "pts")?
+                            .all("xy")
+                            .map(pos)
+                            .collect::<Result<Vec<_>>>()?,
+                        "gr_line" | "gr_rect" => {
+                            vec![pos(child(g, "start")?)?, pos(child(g, "end")?)?]
+                        }
+                        "gr_arc" => {
+                            let [s, m, e] =
+                                ["start", "mid", "end"].map(|k| child(g, k).and_then(pos));
+                            let s = s?;
+                            let mut all = super::outline::arc(s, m?, e?)?;
+                            all.push(s);
+                            r += super::outline::CHORD;
+                            all
+                        }
+                        "gr_circle" => {
+                            let (m, e) = (pos(child(g, "center")?)?, pos(child(g, "end")?)?);
+                            r += ((e[0] - m[0]) as f64).hypot((e[1] - m[1]) as f64).ceil() as i64;
+                            vec![m]
+                        }
+                        other => {
+                            anyhow::bail!("unsupported pad drawing {other} on {name}.{}", p.arg(1))
+                        }
+                    };
                     ensure!(
-                        g.tag() == "gr_poly"
-                            && nm(g.field("width"))? == 0
-                            && g.field("fill") == "yes",
+                        !EXPORT || g.tag() == "gr_poly" && line == 0,
                         "unsupported pad primitive"
                     );
-                    for v in child(g, "pts")?.all("xy") {
-                        let q = pos(v)?;
+                    for q in points {
                         for k in 0..2 {
-                            a[k] = a[k].min(q[k]);
-                            c[k] = c[k].max(q[k]);
+                            a[k] = a[k].min(q[k] - r);
+                            c[k] = c[k].max(q[k] + r);
                         }
                     }
                 }
             }
-            let mut from = rotate(a, pa.arg(3))?;
-            let mut to = rotate(c, pa.arg(3))?;
+            let mut from = turned(a, angle);
+            let mut to = turned(c, angle);
             let absolute = [origin[0] + center[0], origin[1] + center[1]];
-            let min = [0, 1].map(|k| absolute[k] + from[k].min(to[k]));
-            let max = [0, 1].map(|k| absolute[k] + from[k].max(to[k]));
+            let corners = [a, [c[0], a[1]], c, [a[0], c[1]]].map(|q| turned(q, angle));
+            let min = [0, 1].map(|k| absolute[k] + corners.iter().map(|q| q[k]).min().unwrap());
+            let max = [0, 1].map(|k| absolute[k] + corners.iter().map(|q| q[k]).max().unwrap());
+            let tilt = (!square).then(|| {
+                let mid = turned([0, 1].map(|k| (a[k] + c[k]) / 2), angle);
+                Tilt {
+                    angle,
+                    mid: [0, 1].map(|k| absolute[k] + mid[k]),
+                    half: [0, 1].map(|k| (c[k] - a[k] + 1) / 2),
+                }
+            });
             let radius = match p.arg(3) {
                 "circle" | "oval" => w.min(h) / 2,
                 "roundrect" => ((w.min(h) as f64)
@@ -318,9 +365,9 @@ pub(super) fn geometry<const EXPORT: bool>(
             // A rectangular land in a footprint keepout notch can have an unreachable
             // centre. Target the outer half of its exposed tip, still inside the pad.
             // The real pad and full keepout stay intact for KiCad validation.
-            if p.arg(3) == "rect" && ls == ["F.Cu"] && f.all("zone").count() == 1 {
+            if p.arg(3) == "rect" && square && ls.len() == 1 && f.all("zone").count() == 1 {
                 let z = child(f, "zone")?;
-                if layers(z, count)?.contains(&"F.Cu") {
+                if layers(z, count)?.contains(&ls[0]) {
                     let pts = child(child(z, "polygon")?, "pts")?
                         .all("xy")
                         .map(pos)
@@ -349,12 +396,8 @@ pub(super) fn geometry<const EXPORT: bool>(
                     }
                 }
             }
-            let reference = f
-                .all("property")
-                .find(|v| v.arg(1) == "Reference")
-                .map_or("", |v| v.arg(2));
             pads.push(Land {
-                terminal: format!("{}.{}", reference, p.arg(1)),
+                terminal: format!("{name}.{}", p.arg(1)),
                 center: [origin[0] + center[0], origin[1] + center[1]],
                 lo: min,
                 hi: max,
@@ -362,6 +405,7 @@ pub(super) fn geometry<const EXPORT: bool>(
                 mask: mask(&ls),
                 net: String::new(),
                 plated: p.arg(2) == "thru_hole",
+                tilt,
             });
             if EXPORT {
                 let [x, y] = from;
@@ -449,6 +493,7 @@ pub(super) fn geometry<const EXPORT: bool>(
         pours,
         pads,
         keepouts,
+        least: val(&rules["min_track_width"], 150_000)?.max(100_000),
         clearance,
         edge,
         dsn,

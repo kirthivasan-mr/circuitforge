@@ -142,6 +142,59 @@ impl Project {
     }
 }
 
+/// Why a draft cannot be saved, in short sentences.
+pub fn reasons(v: &Value) -> Vec<String> {
+    const MOST: usize = 8;
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let mut out = vec![];
+    let mut open = 0;
+    let found = list(&v["new_or_uncertain"])
+        .into_iter()
+        .chain(list(&v["blocking_findings"]))
+        .chain(list(&v["erc"]["new_or_uncertain"]));
+    for f in found {
+        if f["type"] == "unconnected_items" {
+            open += 1;
+            continue;
+        }
+        let items: Vec<String> = list(&f["items"])
+            .iter()
+            .filter_map(|i| i["description"].as_str().map(str::to_owned))
+            .collect();
+        let at = &f["items"][0]["pos"];
+        let place = match (at["x"].as_f64(), at["y"].as_f64()) {
+            (Some(x), Some(y)) => format!(" at {x}, {y} mm"),
+            _ => String::new(),
+        };
+        let what = f["description"].as_str().or(f["type"].as_str());
+        out.push(format!(
+            "{}: {}{place}",
+            what.unwrap_or("finding"),
+            items.join(" / ")
+        ));
+    }
+    if open > 0 {
+        out.insert(
+            0,
+            format!("{open} connection(s) lost their copper or were never routed"),
+        );
+    } else if v["autoroute"].is_object() && v["unrouted"].as_u64().unwrap_or(0) > 0 {
+        out.insert(
+            0,
+            format!("the autorouter left {} connection(s) open", v["unrouted"]),
+        );
+    }
+    if let Some(reason) = v["zones"]["reason"].as_str() {
+        out.push(reason.to_owned());
+    }
+    let more = out.len().saturating_sub(MOST);
+    out.truncate(MOST);
+    if more > 0 {
+        out.push(format!("and {more} more"));
+    }
+    out
+}
+
 /// Short, display-only summary of one MCP call. Never includes keys or file bodies.
 pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
     let mut e = json!({"tool": tool});
@@ -152,6 +205,11 @@ pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
     if v.is_object() {
         e["allowed"] = v["allowed"].clone();
         e["unrouted"] = v["unrouted"].clone();
+        e["routing"] = v["routing"].clone();
+        e["silk"] = v["silk_overlaps"].clone();
+        if v["allowed"] == false {
+            e["reasons"] = json!(reasons(v));
+        }
         e["new_errors"] = json!(v["new_or_uncertain"].as_array().map_or(0, |a| a.len()));
         let erc = &v["erc"];
         if erc.is_object() {

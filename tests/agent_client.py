@@ -1,5 +1,6 @@
 """Local stdio MCP fixture shared by the two end-to-end builds."""
 
+import lab  # noqa: F401
 import json
 import os
 import shutil

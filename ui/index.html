@@ -62,6 +62,7 @@
           <i></i>
           <button id="library" data-i="book" title="Browse parts (A)">Library</button>
           <button id="rotate" data-i="rotate" title="Rotate 90° (R)">Rotate</button>
+          <button id="flip" data-i="flip" title="Put the selected part on the other side of the board, then check it" disabled>Flip</button>
           <button id="route" data-i="trace" title="Route tracks (X) or wires (W)">
             <span id="routeLabel">Route</span>
           </button>
@@ -91,7 +92,7 @@
               <option value=".6/.3">Via 0.6 / 0.3</option>
               <option value=".8/.4">Via 0.8 / 0.4</option>
               <option value="1/.5">Via 1 / 0.5</option></select
-            ><button id="via" data-i="via" title="While routing: put a via at the next click and switch side. V puts it at the pointer." disabled>Via</button>
+            ><button id="via" data-i="via" title="While routing: put a via at the next click and switch side. V puts it at the pointer. Choose another layer in the list to go to an inner layer." disabled>Via</button>
             <label class="shoveToggle" title="Shove: when the track is finished, push other-net copper aside and reroute it, then run KiCad checks"><input type="checkbox" id="shove"> Shove</label>
           </div>
           <button id="delete" data-i="trash" title="Delete selection (Delete)" hidden></button>
@@ -130,7 +131,8 @@
         <div class="stage grow">
           <canvas></canvas>
           <div id="hint"></div>
-          <div id="followBadge" hidden><span class="pulse"></span><b>Agent working</b><span id="followState"></span></div>
+          <button id="stopCheck" hidden title="Stop the KiCad check. Nothing is saved.">Cancel</button>
+          <div id="followBadge" hidden><span class="pulse"></span><b id="followTitle">Agent working</b><span id="followState"></span><button id="followEnd" hidden title="Leave the agent's draft and edit the saved project">Show saved project</button></div>
           <div class="axes"><b>Y</b><span>X</span></div>
           <div id="scale"></div>
         </div>
@@ -323,12 +325,22 @@
       <h2>Fabrication profile</h2>
       <p>Stage board minimums and a proposed finish. Existing stricter minimums stay in effect. Confirm these generic settings with your fabricator.</p>
       <label>Profile <select id="profileName">
-        <option value="generic_2layer">2 layers · 0.20 mm track and gap · Lead-free HASL</option>
-        <option value="generic_4layer">4 layers · 0.15 mm track and gap · ENIG</option>
       </select></label>
-      <p>Both use a 0.30 mm minimum drill, 0.15 mm via annular ring, 0.60 mm via diameter and 0.10 mm mask web. Four layers can expand an implicit two-layer starter board. Layers cannot be removed.</p>
+      <p>A profile sets the smallest track, gap, drill and via the board may use. One with more layers can expand a two-layer starter board. Layers cannot be removed.</p>
+      <p id="profileFile"></p>
       <button id="profileCancel">Cancel</button>
       <button id="profileStage" class="primary">Stage and check</button>
+    </dialog>
+    <dialog id="fabExport">
+      <h2>Create manufacturing files</h2>
+      <p>KiCad checks the saved board first. The ZIP always holds Gerbers, drill files, the parts list, positions and the reports. You can add:</p>
+      <label><input type="checkbox" value="pdf"> PDF of the schematic and the board</label>
+      <label><input type="checkbox" value="step"> STEP 3D model</label>
+      <label><input type="checkbox" value="ipc2581"> IPC-2581</label>
+      <label><input type="checkbox" value="odb"> ODB++</label>
+      <div id="fabIssues"></div>
+      <button id="fabCancel">Cancel</button>
+      <button id="fabCreate" class="primary">Create files</button>
     </dialog>
     <dialog id="fabReceipt">
       <h2>Manufacturing files exported</h2>

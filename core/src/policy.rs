@@ -16,6 +16,43 @@ fn canonical(v: &Value) -> Value {
     }
     out
 }
+/// Net of an open connection, read from KiCad's "Pad 1 [GND] of R1 on F.Cu".
+fn open_net(v: &Value) -> Option<&str> {
+    let text = v["items"][0]["description"].as_str()?;
+    let start = text.find('[')? + 1;
+    let end = [" of ", " on "]
+        .iter()
+        .filter_map(|k| text.find(&format!("]{k}")))
+        .min()
+        .or_else(|| text.rfind(']'))?;
+    text.get(start..end).filter(|n| !n.is_empty())
+}
+/// A saved placement is routed step by step, so KiCad names other ends for the
+/// connections that are still open. Only a net with more of them than before
+/// lost copper. Findings without a readable net stay strict.
+fn still_open(v: &Value, a: &Value, b: &Value) -> bool {
+    let Some(net) = open_net(v) else { return false };
+    let count = |r: &Value| {
+        r["unconnected_items"]
+            .as_array()
+            .map_or(0, |l| l.iter().filter(|v| open_net(v) == Some(net)).count())
+    };
+    count(b) <= count(a)
+}
+/// Accept the open connections of a new, unrouted layout. Every other new error
+/// still blocks, and manufacturing always requires a routed board.
+pub fn allow_unrouted(v: &mut Value) {
+    let Some(new) = v["new_or_uncertain"].as_array_mut() else {
+        return;
+    };
+    new.retain(|f| f["type"] != "unconnected_items");
+    if new.is_empty() {
+        v["allowed"] = json!(true);
+    }
+    if v["unrouted"].as_u64().unwrap_or(0) > 0 {
+        v["routing"] = json!("not routed");
+    }
+}
 pub fn compare(a: &Value, b: &Value) -> Result<Value> {
     compare_reports(a, b, false)
 }
@@ -104,6 +141,8 @@ fn compare_reports(a: &Value, b: &Value, erc: bool) -> Result<Value> {
                         } {
                             remaining.push(v);
                             old.swap_remove(i);
+                        } else if k == "unconnected_items" && still_open(v, a, b) {
+                            remaining.push(v);
                         } else {
                             added.push(v)
                         }
@@ -131,4 +170,45 @@ fn compare_reports(a: &Value, b: &Value, erc: bool) -> Result<Value> {
     Ok(
         json!({"unrouted":unrouted,"findings":findings,"allowed":added.is_empty(),"baseline_errors":baseline,"unchanged_errors":remaining.len(),"candidate_warnings_or_exclusions":warnings,"new_or_uncertain":added,"ignored_checks":b["ignored_checks"],"kicad":b["kicad_version"]}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn report(open: &[(&str, &str)]) -> Value {
+        let items: Vec<_> = open
+            .iter()
+            .map(|(net, pad)| json!({"type":"unconnected_items","severity":"error","items":[{"uuid":pad,"description":format!("Pad {pad} [{net}] of R1 on F.Cu")}]}))
+            .collect();
+        json!({"$schema":"https://schemas.kicad.org/drc.v1.json","kicad_version":"10.0.8","source":"t","ignored_checks":[],
+            "coordinate_units":"mm","included_severities":["error"],"violations":[],"unconnected_items":items,"schematic_parity":[]})
+    }
+    #[test]
+    fn open_connections_may_change_but_not_grow_per_net() -> Result<()> {
+        let saved = report(&[("GND", "1"), ("D[0]", "2")]);
+        // Routing one net leaves the other open at a different end.
+        let v = compare(&saved, &report(&[("D[0]", "9")]))?;
+        assert_eq!((&v["allowed"], &v["unrouted"]), (&json!(true), &json!(1)));
+        // The same total does not hide a net that lost copper.
+        let v = compare(&saved, &report(&[("GND", "1"), ("GND", "5")]))?;
+        assert_eq!(v["allowed"], false);
+        Ok(())
+    }
+    #[test]
+    fn only_open_connections_are_accepted_for_a_layout() -> Result<()> {
+        let mut after = report(&[("GND", "1")]);
+        let mut v = compare(&report(&[]), &after)?;
+        assert_eq!(v["allowed"], false);
+        allow_unrouted(&mut v);
+        assert_eq!(
+            (&v["allowed"], &v["routing"]),
+            (&json!(true), &json!("not routed"))
+        );
+        after["violations"] = json!([{"type":"clearance","severity":"error","items":[]}]);
+        let mut v = compare(&report(&[]), &after)?;
+        allow_unrouted(&mut v);
+        assert_eq!(v["allowed"], false);
+        assert_eq!(v["new_or_uncertain"].as_array().unwrap().len(), 1);
+        Ok(())
+    }
 }

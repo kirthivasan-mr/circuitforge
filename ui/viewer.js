@@ -75,6 +75,41 @@ function merge(root) {
   return board;
 }
 
+// KiCad's colours are pale and shiny under studio light, which hides the tracks
+// below the mask. Use a dark green matte board with clearly lighter copper.
+function paint(board) {
+  for (const { material: m, userData } of board.children) {
+    if (userData.kind === 'part') {
+      m.envMapIntensity = 0.8;
+      continue;
+    }
+    m.map = null;
+    m.envMapIntensity = 0.25;
+    m.metalness = 0;
+    m.roughness = 1;
+    const { r, g, b } = m.color;
+    if (userData.kind === 'body') m.color.set(0x0c2a19);
+    else if (userData.kind === 'mask') {
+      // Silkscreen is as transparent as the mask, but white.
+      if (Math.min(r, g, b) > 0.6) {
+        m.color.set(0xf2f5ee);
+        m.opacity = 1;
+      } else {
+        m.color.set(0x07391d);
+        m.opacity = 0.5;
+        m.depthWrite = false;
+      }
+    } else {
+      m.metalness = 0.25;
+      m.roughness = 0.7;
+      m.envMapIntensity = 0.5;
+      // Tracks and pours are gold in KiCad's file, exposed pads are grey.
+      m.color.set(r > 2 * b ? 0xf0c25a : 0xd5d2c4);
+    }
+    m.needsUpdate = true;
+  }
+}
+
 export async function showBoard(bytes, host, fit, signal, views = {}) {
   // KiCad embeds all geometry. Never resolve external URIs from a project.
   const manager = new THREE.LoadingManager();
@@ -82,6 +117,7 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
   const { scene: loaded } = await new GLTFLoader(manager).parseAsync(bytes, '');
   signal.throwIfAborted();
   const board = merge(loaded);
+  paint(board);
   const box = new THREE.Box3().setFromObject(board);
   if (box.isEmpty()) throw Error('KiCad returned an empty board model.');
   const radius = box.getBoundingSphere(new THREE.Sphere()).radius;
@@ -110,13 +146,12 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
   const env = pmrem.fromScene(studio(), 0.04).texture;
   pmrem.dispose();
   scene.environment = env;
-  scene.environmentIntensity = 0.55;
-  scene.add(board, new THREE.HemisphereLight(0xffffff, 0x5a636c, 0.45));
-  const key = new THREE.DirectionalLight(0xffffff, 1.25);
-  key.position.set(-2, 5, 3);
-  const rim = new THREE.DirectionalLight(0xbfd8ff, 0.4);
-  rim.position.set(3, -2, -4);
-  scene.add(key, rim);
+  scene.environmentIntensity = 0.3;
+  scene.add(board, new THREE.HemisphereLight(0xffffff, 0xffffff, 0.9));
+  // The main light follows the camera, so both sides are equally bright and
+  // nothing flares up while the board turns.
+  const key = new THREE.DirectionalLight(0xffffff, 2.2);
+  scene.add(key);
 
   // Soft contact shadow under the board so it does not float in space.
   const size = box.getSize(new THREE.Vector3());
@@ -157,6 +192,7 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
     camera.near = Math.max(away - radius * 1.2, radius / 200);
     camera.far = away + radius * 2;
     camera.updateProjectionMatrix();
+    key.position.set(-0.35, 0.5, 1).applyQuaternion(camera.quaternion);
     renderer.render(scene, camera);
     host.dataset.calls = renderer.info.render.calls;
   };

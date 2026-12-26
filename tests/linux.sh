@@ -3,7 +3,7 @@ set -eu
 export PATH="$HOME/.cargo/bin:$PATH"
 build=$(mktemp -d)
 mkdir -p "$build/samples" "$build/.lab"
-cp -r Cargo.toml Cargo.lock src core ui tests "$build"
+cp -r Cargo.toml Cargo.lock build.rs rust-toolchain.toml src core ui tests vendor assets "$build"
 cp -r samples/Blank samples/Probe samples/TinyTapeout "$build/samples/"
 export CARGO_TARGET_DIR="$HOME/cf-target"
 cd "$build"

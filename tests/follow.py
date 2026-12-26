@@ -147,7 +147,9 @@ try:
         assert page.evaluate("() => scene.tracks.some(t => t.layer === 'B.Cu')")
         # Exercise an agent correcting the corner, not just receiving a warning.
         assert tool("cf_transaction", action="abort", transaction=pcb["transaction"])["aborted"]
-        wait(page, "() => !model.follow && !parts.length", "aborted proposal removed")
+        # The dropped draft stays on screen, marked as not saved, until the next one.
+        wait(page, "() => document.getElementById('followState').textContent.includes('not saved')", "aborted proposal marked")
+        assert page.evaluate("() => model.follow === 'draft' && parts.length === 3 && following")
         points = draft_args["routes"][warning["route"]]["points"]
         i = warning["point"]
         points[i:i+1] = warning["suggested_replacement_nm"]
@@ -160,7 +162,11 @@ try:
         wait(reviewer, "() => typeof model !== 'undefined' && model && model.path", "reviewer ready")
         # Opened late, a window catches up. Its own proposal is then kept while the agent goes on.
         wait(reviewer, "() => following && model.follow === 'draft'", "late window catches up")
-        wait(reviewer, "() => !following && !busy && !model.follow", "agent idle, saved project back", 40000)
+        # A pausing agent does not blank the board. The user leaves its draft.
+        wait(reviewer, "() => waiting && following && model.follow === 'draft' && parts.length === 3", "agent idle, draft kept", 40000)
+        assert reviewer.inner_text("#followTitle") == "Waiting for agent"
+        reviewer.click("#followEnd")
+        wait(reviewer, "() => !following && !busy && !model.follow", "saved project back")
         assert reviewer.evaluate("() => model.revision") == sch["digest"]
         assert reviewer.is_hidden("#followBadge")
         stage = {k: v for k, v in draft_args.items() if k != "revision"}
@@ -263,7 +269,8 @@ try:
             restarted.stdin.close()
             restarted.wait(timeout=10)
 
-        # The badge hides before the asynchronous saved-project reload completes.
+        wait(page, "() => waiting && docs[0].symbols.length === 4", "last draft kept while the agent is quiet", 40000)
+        page.click("#followEnd")
         wait(page, "() => !following && !busy && document.getElementById('followBadge').hidden", "agent stopped and saved project reloaded", 40000)
         assert page.evaluate("() => model.revision") == base, "stop shows the version the agent is on"
         assert page.is_enabled("#library"), "editing returns when the agent stops"

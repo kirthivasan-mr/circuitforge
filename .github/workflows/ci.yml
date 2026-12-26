@@ -1,0 +1,41 @@
+# Format, Clippy and the Rust tests on each push. The workflow tests in tests/
+# need KiCad and Chrome and run on a developer's computer. Windows comes first;
+# add ubuntu-latest when Linux is supported.
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # The release is built with the GNU toolchain. rust-toolchain.toml names the version.
+      - run: |
+          rustup set default-host x86_64-pc-windows-gnu
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy
+          rustc -vV
+      # Dependencies are kept between runs.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+      - run: cargo fmt --all --check
+      - run: cargo clippy --release --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --release --locked --workspace
+      - name: Check the editor scripts
+        run: |
+          cat ui/app.js ui/studio.js ui/text.js ui/copper.js ui/chat.js ui/welcome.js > app.js
+          node --check app.js

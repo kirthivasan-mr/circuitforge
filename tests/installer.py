@@ -1,5 +1,6 @@
 """Build the release and exercise identical setup tasks with isolated registration."""
 
+import lab  # noqa: F401
 import json, os, re, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
 

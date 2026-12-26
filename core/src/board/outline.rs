@@ -92,13 +92,37 @@ pub(super) fn inside(p: Pt, poly: &[Pt]) -> bool {
 pub(super) fn loops(b: &Node) -> Result<Vec<Vec<Pt>>> {
     let mut closed: Vec<Vec<Pt>> = vec![];
     let mut open: Vec<Vec<Pt>> = vec![];
-    for g in b.kids.iter().filter(|g| g.field("layer") == "Edge.Cuts") {
-        match g.tag() {
-            "gr_rect" => {
-                let [a, c] = [point(g, "start")?, point(g, "end")?];
-                closed.push(vec![a, [c[0], a[1]], c, [a[0], c[1]]]);
+    collect(&b.kids, "gr_", &|p| p, &mut closed, &mut open)?;
+    // Connectors can carry a part of the board edge, such as a USB cutout.
+    for f in b.all("footprint").filter(|f| has_outline(f)) {
+        let at = f.all("at").next().context("missing footprint pose")?;
+        let ([x, y], angle) = (pos(at)?, degrees(at)?);
+        let place = |p: Pt| {
+            let [u, v] = turned(p, angle);
+            [x + u, y + v]
+        };
+        collect(&f.kids, "fp_", &place, &mut closed, &mut open)?;
+    }
+    close(closed, open)
+}
+/// Read Edge.Cuts drawings: whole loops and pieces still to be joined.
+fn collect(
+    items: &[Node],
+    prefix: &str,
+    place: &dyn Fn(Pt) -> Pt,
+    closed: &mut Vec<Vec<Pt>>,
+    open: &mut Vec<Vec<Pt>>,
+) -> Result<()> {
+    let point = |n: &Node, key: &str| point(n, key).map(place);
+    let pos = |n: &Node| pos(n).map(place);
+    for g in items.iter().filter(|g| g.field("layer") == "Edge.Cuts") {
+        match g.tag().strip_prefix(prefix).unwrap_or(g.tag()) {
+            "rect" => {
+                // Four corners, also when the footprint is turned.
+                let (a, c) = (self::point(g, "start")?, self::point(g, "end")?);
+                closed.push([a, [c[0], a[1]], c, [a[0], c[1]]].map(place).to_vec());
             }
-            "gr_circle" => {
+            "circle" => {
                 let [c, e] = [point(g, "center")?, point(g, "end")?];
                 let r = ((e[0] - c[0]) as f64).hypot((e[1] - c[1]) as f64);
                 ensure!(r >= 10_000., "degenerate outline circle");
@@ -113,7 +137,7 @@ pub(super) fn loops(b: &Node) -> Result<Vec<Vec<Pt>>> {
                 pts.pop();
                 closed.push(pts);
             }
-            "gr_poly" => {
+            "poly" => {
                 let pts = g.all("pts").next().context("outline pts")?;
                 let mut v = vec![];
                 for item in &pts.kids[1..] {
@@ -132,14 +156,14 @@ pub(super) fn loops(b: &Node) -> Result<Vec<Vec<Pt>>> {
                 }
                 closed.push(v);
             }
-            "gr_line" => open.push(vec![point(g, "start")?, point(g, "end")?]),
-            "gr_arc" => {
+            "line" => open.push(vec![point(g, "start")?, point(g, "end")?]),
+            "arc" => {
                 let a = point(g, "start")?;
                 let mut v = vec![a];
                 v.extend(arc(a, point(g, "mid")?, point(g, "end")?)?);
                 open.push(v);
             }
-            "gr_curve" => {
+            "curve" => {
                 let pts = g.all("pts").next().context("curve pts")?;
                 let q: Vec<_> = pts.all("xy").map(pos).collect::<Result<_>>()?;
                 ensure!(q.len() == 4, "invalid outline curve");
@@ -147,10 +171,13 @@ pub(super) fn loops(b: &Node) -> Result<Vec<Vec<Pt>>> {
                 v.extend(bezier([q[0], q[1], q[2], q[3]]));
                 open.push(v);
             }
-            "gr_text" | "gr_text_box" | "dimension" => {}
+            "text" | "text_box" | "dimension" => {}
             other => anyhow::bail!("unsupported Edge.Cuts item {other}"),
         }
     }
+    Ok(())
+}
+fn close(mut closed: Vec<Vec<Pt>>, mut open: Vec<Vec<Pt>>) -> Result<Vec<Vec<Pt>>> {
     // Chain open pieces end to end. KiCad joins ends within a few nm.
     let near = |a: Pt, b: Pt| (a[0] - b[0]).abs() <= 2000 && (a[1] - b[1]).abs() <= 2000;
     while let Some(mut chain) = open.pop() {
@@ -163,7 +190,7 @@ pub(super) fn loops(b: &Node) -> Result<Vec<Vec<Pt>>> {
             let k = open
                 .iter()
                 .position(|p| near(p[0], end) || near(*p.last().unwrap(), end))
-                .context("open board outline: Edge.Cuts pieces do not form closed loops")?;
+                .with_context(|| gap(end, chain[0], &open))?;
             let mut piece = open.swap_remove(k);
             if !near(piece[0], end) {
                 piece.reverse()
@@ -196,6 +223,24 @@ pub(super) fn loops(b: &Node) -> Result<Vec<Vec<Pt>>> {
     Ok(closed)
 }
 
+/// Where the outline is open, with the nearest loose end to join.
+fn gap(end: Pt, start: Pt, open: &[Vec<Pt>]) -> String {
+    let far = |p: Pt| ((p[0] - end[0]) as f64).hypot((p[1] - end[1]) as f64) / 1e6;
+    let next = open
+        .iter()
+        .flat_map(|p| [p[0], *p.last().unwrap()])
+        .chain([start])
+        .min_by(|a, b| far(*a).total_cmp(&far(*b)))
+        .unwrap_or(start);
+    let mm = |p: Pt| format!("{}, {} mm", p[0] as f64 / 1e6, p[1] as f64 / 1e6);
+    format!(
+        "open board outline: the Edge.Cuts line that ends at {} joins nothing. The nearest other end is {:.3} mm away at {}. Join them in KiCad",
+        mm(end),
+        far(next),
+        mm(next)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +260,17 @@ mod tests {
         assert!(!inside([300_000, 300_000], &l[0]));
         assert!(inside([10_000_000, 5_000_000], &l[1]));
         let broken = s.replace("(start 20 2) (end 20 10)", "(start 20 2) (end 20 9)");
-        assert!(loops(&root(&broken).unwrap()).is_err());
+        let message = loops(&root(&broken).unwrap()).unwrap_err().to_string();
+        assert!(
+            message.contains("1.000 mm away at 20, 10 mm")
+                || message.contains("1.000 mm away at 20, 9 mm"),
+            "{message}"
+        );
+        // The same edge with one side drawn in a turned footprint.
+        let moved = s.replace(
+            r#"(gr_line (start 20 2) (end 20 10) (layer "Edge.Cuts"))"#,
+            r#"(footprint "Slot" (layer "F.Cu") (at 20 6 90) (fp_line (start -4 0) (end 4 0) (layer "Edge.Cuts")))"#,
+        );
+        assert_eq!(loops(&root(&moved).unwrap()).unwrap().len(), 2);
     }
 }

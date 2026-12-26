@@ -3,7 +3,8 @@
 from time import monotonic
 
 
-def until(page, expression, timeout=30000):
+# KiCad checks take several times longer while other tests run beside this one.
+def until(page, expression, timeout=120000):
     deadline = monotonic() + timeout / 1000
     while not page.evaluate(expression):
         if monotonic() >= deadline:

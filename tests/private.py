@@ -1,6 +1,7 @@
 """Import before starting a workspace. Opening a project publishes it as the active
 one, so give tests their own LOCALAPPDATA or a running MCP server would follow them."""
 
+import lab  # noqa: F401
 import os
 import tempfile
 from pathlib import Path

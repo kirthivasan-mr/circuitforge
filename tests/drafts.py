@@ -101,9 +101,9 @@ try:
         wait_for(lambda: saved(), "draft file")
         close(server, browser, crash=True)
 
-        # 2. Reopen: the draft is offered and restored as one undo step.
+        # 2. Reopen: the draft is offered and restored with its undo steps.
         server, browser, page, asked = session(pw, True)
-        until(page, "past.length===1 && routes.length===1 && " + r1 + ".value==='47k'")
+        until(page, "past.length===2 && routes.length===1 && " + r1 + ".value==='47k'")
         assert len(asked) == 1 and "(2 edits)" in asked[0], asked
         assert page.evaluate("pendingCount()") == 2
         page.click("#fit")
@@ -111,8 +111,11 @@ try:
         assert not errors, errors
         # Undo returns to the saved project and removes the draft file.
         page.click("#undo")
+        until(page, "!routes.length && pendingCount()===1 && " + r1 + ".value==='47k'")
+        page.click("#undo")
         until(page, r1 + ".value!=='47k' && !pendingCount()")
         wait_for(lambda: not saved(), "draft removal after undo")
+        page.click("#redo")
         page.click("#redo")
         wait_for(lambda: saved(), "draft after redo")
         close(server, browser)

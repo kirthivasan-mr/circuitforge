@@ -233,7 +233,9 @@ try:
         assert page.evaluate("parts.length===0")
         click("redo")
         assert page.evaluate("parts.length===3")
-        check(False)
+        # An unrouted layout can be saved, clearly marked.
+        check(True)
+        expect(page.locator("#result")).to_contain_text("not routed")
         click("chat")
         ask("route J1.1 to R1.1")
         click("hideChat")

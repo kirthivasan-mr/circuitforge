@@ -20,6 +20,9 @@ fn xy(n: &Node, k: &str) -> [f64; 2] {
 fn angle(n: &Node) -> f64 {
     n.all("at").next().map_or(0., |at| num(at.arg(3)))
 }
+fn angle_of(at: &Node) -> f64 {
+    num(at.arg(3)).rem_euclid(360.)
+}
 fn points(n: &Node) -> Vec<[f64; 2]> {
     n.all("pts").flat_map(|p| p.all("xy").map(pair)).collect()
 }
@@ -28,6 +31,10 @@ fn hidden_display(n: &Node) -> bool {
     n.kids.iter().any(is_hide)
         || n.all("effects")
             .any(|effects| effects.kids.iter().any(is_hide))
+}
+/// Power symbols and flags, whose references start with "#", have no footprint.
+pub(super) fn is_power(n: &Node) -> bool {
+    prop(n, "Reference").starts_with('#')
 }
 pub(super) fn definition(n: &Node) -> Value {
     let mut pins = vec![];
@@ -64,7 +71,7 @@ pub(super) fn definition(n: &Node) -> Value {
         .all("property")
         .find(|p| p.arg(1) == "Value")
         .map(|p| xy(p, "at"));
-    json!({"lib":n.arg(1),"description":prop(n,"Description"),"keywords":prop(n,"ki_keywords"),"ki_fp_filters":prop(n,"ki_fp_filters"),"footprint":prop(n,"Footprint"),"power":n.all("power").next().is_some(),"prefix":catalog::prefix(prop(n,"Reference")),"value":prop(n,"Value"),"art":art,"pins":pins,"show_pin_names":!pin_names.is_some_and(hidden_display),"show_pin_numbers":!pin_numbers.is_some_and(hidden_display),"pin_name_offset":pin_names.map_or(0.0, |p| num(p.field("offset"))),"value_position":value_position})
+    json!({"lib":n.arg(1),"description":prop(n,"Description"),"keywords":prop(n,"ki_keywords"),"ki_fp_filters":prop(n,"ki_fp_filters"),"footprint":prop(n,"Footprint"),"power":n.all("power").next().is_some(),"prefix":catalog::prefix(prop(n,"Reference")),"value":prop(n,"Value"),"art":art,"pins":pins,"show_pin_names":!pin_names.is_some_and(hidden_display),"show_pin_numbers":!pin_numbers.is_some_and(hidden_display),"pin_name_offset":pin_names.and_then(|p| p.all("offset").next()).map_or(0.508, |p| num(p.arg(1))),"value_position":value_position})
 }
 // Old projects cached the same geometry with unnamed passive pins.
 fn compatible(existing: &Node, def: &Node) -> bool {
@@ -109,6 +116,33 @@ pub fn library() -> Result<Vec<Value>> {
         })
         .collect()
 }
+/// Text alignment and size as KiCad stores them.
+fn style(n: &Node) -> (Vec<String>, f64) {
+    let justify = n
+        .all("effects")
+        .flat_map(|e| e.all("justify"))
+        .flat_map(|j| j.kids.iter().skip(1))
+        .map(|k| k.s.to_owned())
+        .collect();
+    let size = n
+        .all("effects")
+        .flat_map(|e| e.all("font"))
+        .flat_map(|f| f.all("size"))
+        .map(|s| num(s.arg(1)))
+        .find(|v| *v > 0.)
+        .unwrap_or(1.27);
+    (justify, size)
+}
+/// Visible text fields of a symbol where the sheet stores them.
+fn fields_drawn(v: &Node) -> Vec<Value> {
+    v.all("property")
+        .filter(|p| !hidden_display(p) && !p.arg(2).is_empty())
+        .map(|p| {
+            let (justify, size) = style(p);
+            json!({"name":p.arg(1),"text":p.arg(2),"xy":xy(p,"at"),"angle":angle(p),"justify":justify,"size":size})
+        })
+        .collect()
+}
 pub fn scene(s: &str) -> Result<Value> {
     let n = root(s)?;
     ensure!(n.tag() == "kicad_sch", "expected schematic");
@@ -119,14 +153,14 @@ pub fn scene(s: &str) -> Result<Value> {
     for v in &n.kids {
         match v.tag(){
             "lib_symbols"=>defs.extend(v.all("symbol").map(definition)),
-            "symbol"=>symbols.push(json!({"id":v.field("uuid"),"lib":v.field("lib_id"),"ref":prop(v,"Reference"),"alternates":v.all("pin").filter(|p|!p.field("alternate").is_empty()).map(|p|(p.arg(1),p.field("alternate"))).collect::<std::collections::BTreeMap<_,_>>(),"value":prop(v,"Value"),"properties":component_fields(v),"footprint":prop(v,"Footprint"),"excluded":v.field("in_bom")=="no" || v.field("dnp")=="yes","value_si":value::normalize(v.field("lib_id"),Some(prop(v,"Value")),None,None).ok().and_then(|x|x.1),"xy":xy(v,"at"),"angle":angle(v),"mirror":v.field("mirror"),"unit":num(v.field("unit")),"locked":locked(v)||n.all("group").any(|g|g.s.contains(v.field("uuid")))})),
+            "symbol"=>symbols.push(json!({"id":v.field("uuid"),"lib":v.field("lib_id"),"ref":prop(v,"Reference"),"alternates":v.all("pin").filter(|p|!p.field("alternate").is_empty()).map(|p|(p.arg(1),p.field("alternate"))).collect::<std::collections::BTreeMap<_,_>>(),"value":prop(v,"Value"),"properties":component_fields(v),"footprint":prop(v,"Footprint"),"fields":fields_drawn(v),"excluded":v.field("in_bom")=="no" || v.field("dnp")=="yes","value_si":value::normalize(v.field("lib_id"),Some(prop(v,"Value")),None,None).ok().and_then(|x|x.1),"xy":xy(v,"at"),"angle":angle(v),"mirror":v.field("mirror"),"unit":num(v.field("unit")),"locked":locked(v)||n.all("group").any(|g|g.s.contains(v.field("uuid")))})),
             "wire"|"bus"|"polyline"=>wires.push(json!({"id":v.field("uuid"),"kind":v.tag(),"points":points(v)})),
             "sheet"=>{
                 annotations.push(json!({"kind":"sheet","id":v.field("uuid"),"xy":xy(v,"at"),"size":xy(v,"size"),"text":prop(v,"Sheetname"),"file":prop(v,"Sheetfile")}));
-                annotations.extend(v.all("pin").map(|p|json!({"kind":"port","xy":xy(p,"at"),"text":p.arg(1)})));
+                annotations.extend(v.all("pin").map(|p|json!({"kind":"port","xy":xy(p,"at"),"angle":angle(p),"text":p.arg(1)})));
             }
             "junction"=>annotations.push(json!({"kind":"junction","id":v.field("uuid"),"xy":xy(v,"at"),"text":""})),
-            "label"|"global_label"|"hierarchical_label"|"text"|"no_connect"=>annotations.push(json!({"kind":v.tag(),"xy":xy(v,"at"),"text":v.arg(1)})),
+            "label"|"global_label"|"hierarchical_label"|"text"|"no_connect"=>{let (justify,size)=style(v);annotations.push(json!({"kind":v.tag(),"xy":xy(v,"at"),"text":v.arg(1),"angle":angle(v),"justify":justify,"size":size,"shape":v.field("shape")}))},
             _=>()
         }
     }
@@ -202,6 +236,163 @@ fn pin_xy(s: &Value, [mut x, mut y]: [f64; 2]) -> [f64; 2] {
         r(px + x * a.cos() - y * a.sin()),
         r(py + x * a.sin() + y * a.cos()),
     ]
+}
+
+/// Box around the body and the pins of one unit, relative to the symbol, and how
+/// many pins leave the body to the left, right, top and bottom.
+struct Extent {
+    all: [[f64; 2]; 2],
+    body: [[f64; 2]; 2],
+    pins: [Vec<[f64; 2]>; 4],
+}
+fn extent(def: &Value, symbol: &Value, unit: u64) -> Option<Extent> {
+    let on_unit = |k: &&Value| matches!(k["unit"].as_u64(), Some(0) | None) || k["unit"] == unit;
+    let place = |v: &Value| pin_xy(symbol, [0, 1].map(|i| v[i].as_f64().unwrap_or(0.)));
+    let grow = |b: &mut [[f64; 2]; 2], p: [f64; 2], r: f64| {
+        for i in 0..2 {
+            b[0][i] = b[0][i].min(p[i] - r);
+            b[1][i] = b[1][i].max(p[i] + r);
+        }
+    };
+    let none = [[f64::MAX; 2], [f64::MIN; 2]];
+    let mut body = none;
+    for g in def["art"].as_array()?.iter().filter(on_unit) {
+        for p in g["points"].as_array()? {
+            grow(&mut body, place(p), g["radius"].as_f64().unwrap_or(0.));
+        }
+    }
+    let ends: Vec<_> = def["pins"]
+        .as_array()?
+        .iter()
+        .filter(on_unit)
+        .filter(|k| k["hidden"] != true)
+        .map(|k| place(&k["xy"]))
+        .collect();
+    let mut all = body;
+    for p in &ends {
+        grow(&mut all, *p, 0.);
+    }
+    if body == none {
+        body = all;
+    }
+    if all == none {
+        return None;
+    }
+    let mut pins: [Vec<[f64; 2]>; 4] = Default::default();
+    for p in ends {
+        let out = [
+            body[0][0] - p[0],
+            p[0] - body[1][0],
+            body[0][1] - p[1],
+            p[1] - body[1][1],
+        ];
+        let side = (0..4)
+            .max_by(|a, b| out[*a].total_cmp(&out[*b]))
+            .unwrap_or(0);
+        if out[side] > 0. {
+            pins[side].push(p);
+        }
+    }
+    Some(Extent { all, body, pins })
+}
+/// Free places for the reference and the value of a new symbol, clear of its
+/// body and pins, with their alignment as seen on the sheet: 0 centred, 1 to the
+/// right of the point, -1 to the left of it.
+fn field_spots(e: &Extent) -> ([[f64; 2]; 2], i8) {
+    const GAP: f64 = 1.27;
+    const LINE: f64 = 1.778;
+    let [lo, hi] = e.body;
+    let mid = |i: usize| ((lo[i] + hi[i]) / 2. / GAP).round() * GAP;
+    let free = |side: usize| e.pins[side].is_empty();
+    match (free(2), free(3), free(1), free(0)) {
+        (true, true, ..) => ([[mid(0), lo[1] - GAP], [mid(0), hi[1] + GAP]], 0),
+        (true, ..) => ([[mid(0), lo[1] - GAP - LINE], [mid(0), lo[1] - GAP]], 0),
+        (_, true, ..) => ([[mid(0), hi[1] + GAP], [mid(0), hi[1] + GAP + LINE]], 0),
+        (_, _, true, _) => (
+            [
+                [hi[0] + GAP, mid(1) - LINE / 2.],
+                [hi[0] + GAP, mid(1) + LINE / 2.],
+            ],
+            1,
+        ),
+        (_, _, _, true) => (
+            [
+                [lo[0] - GAP, mid(1) - LINE / 2.],
+                [lo[0] - GAP, mid(1) + LINE / 2.],
+            ],
+            -1,
+        ),
+        // Pins on every side: beside the last pin on top.
+        _ => {
+            let x = e.pins[2].iter().map(|p| p[0]).fold(f64::MIN, f64::max) + GAP;
+            ([[x, lo[1] - GAP - LINE], [x, lo[1] - GAP]], 1)
+        }
+    }
+}
+/// Points, text angle and alignment for the reference and value of a symbol.
+/// KiCad turns field text with the symbol, so quarter turns are undone and the
+/// text always reads from left to right.
+fn field_text(
+    def: &Node,
+    pose: &Value,
+    unit: usize,
+    at: [i64; 2],
+) -> Result<([String; 2], u16, &'static str)> {
+    let saved = |key: &str, dy: f64| {
+        def.all("property")
+            .find(|p| p.arg(1) == key && p.all("at").next().is_some())
+            .map_or([0., dy], |p| pin_xy(pose, xy(p, "at")))
+    };
+    let power = def.all("power").next().is_some();
+    let (spots, side) = match extent(&definition(def), pose, unit as u64) {
+        Some(e) if !power => field_spots(&e),
+        _ => ([saved("Reference", -3.81), saved("Value", 3.81)], 0),
+    };
+    let quarter = pose["angle"].as_f64().unwrap_or(0.).rem_euclid(180.) == 90.;
+    let along = pin_xy(pose, if quarter { [0., 1.] } else { [1., 0.] })[0];
+    let justify = match (side, along < 0.) {
+        (0, _) => "",
+        (1, false) | (-1, true) => " (justify left)",
+        _ => " (justify right)",
+    };
+    let [a, b] = spots.map(|p| point([0, 1].map(|i| at[i] + (p[i] * 1e6).round() as i64)));
+    Ok(([a?, b?], if quarter { 90 } else { 0 }, justify))
+}
+/// Symbols from `refs` whose body or pins lie on another symbol. Such a sheet
+/// passes ERC but is hard to read.
+pub fn crowded(s: &str, refs: &HashSet<String>) -> Result<Vec<Value>> {
+    let sheet = scene(s)?;
+    let empty = vec![];
+    let symbols = sheet["symbols"].as_array().unwrap_or(&empty);
+    let boxes: Vec<_> = symbols
+        .iter()
+        .map(|s| {
+            let def = sheet["defs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|d| d["lib"] == s["lib"])?;
+            Some(extent(def, s, s["unit"].as_f64().unwrap_or(1.) as u64)?.all)
+        })
+        .collect();
+    let name = |i: usize| symbols[i]["ref"].as_str().unwrap_or_default();
+    let mut out = vec![];
+    for i in 0..symbols.len() {
+        for j in 0..i {
+            let (Some(a), Some(b)) = (boxes[i], boxes[j]) else {
+                continue;
+            };
+            if !refs.contains(name(i)) && !refs.contains(name(j)) {
+                continue;
+            }
+            let by = [0, 1].map(|k| a[1][k].min(b[1][k]) - a[0][k].max(b[0][k]));
+            if by.iter().all(|v| *v > 0.1) {
+                let axis = usize::from(by[1] < by[0]);
+                out.push(json!({"symbols":[name(j),name(i)],"overlap_mm":by.map(|v|(v*100.).round()/100.),"message":format!("{} and {} overlap on the sheet. Move one of them at least {:.2} mm {}", name(j), name(i), ((by[axis] + 2.54) / 1.27).ceil() * 1.27, ["sideways","up or down"][axis])}));
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -321,20 +512,29 @@ pub fn edit(
     is_root: bool,
     uuid: impl FnMut() -> Result<String>,
 ) -> Result<String> {
-    edit_with(s, op, project, is_root, uuid, &Default::default(), |_| {
-        anyhow::bail!("installed package required")
-    })
+    let id = root(s)?.field("uuid").to_owned();
+    let path = is_root.then(|| format!("/{id}"));
+    edit_with(
+        s,
+        op,
+        project,
+        path.as_deref(),
+        uuid,
+        &Default::default(),
+        |_| anyhow::bail!("installed package required"),
+    )
 }
+/// `path` is where new symbols of this sheet belong, "/root" or "/root/sheet".
 pub fn edit_with(
     s: &str,
     op: &SheetEdit,
     project: &str,
-    is_root: bool,
+    path: Option<&str>,
     mut uuid: impl FnMut() -> Result<String>,
     external: &std::collections::BTreeMap<String, String>,
     load: impl Fn(&str) -> Result<String>,
 ) -> Result<String> {
-    let out = write(s, op, project, is_root, &mut uuid, external, &load)?;
+    let out = write(s, op, project, path, &mut uuid, external, &load)?;
     if op.paths.is_empty()
         && op.connect.is_empty()
         && op.no_connect.is_empty()
@@ -343,7 +543,7 @@ pub fn edit_with(
         return Ok(out);
     }
     let planned = plan_wires(&out, op)?;
-    write(&out, &planned, project, is_root, &mut uuid, external, &load)
+    write(&out, &planned, project, path, &mut uuid, external, &load)
 }
 
 /// The wire, removal and junction edit that realises `op.paths` and
@@ -435,21 +635,29 @@ pub fn plan_wires(s: &str, op: &SheetEdit) -> Result<SheetEdit> {
             "label on no_connect pin {}",
             label.pin
         );
-        // Point the text away from the symbol body so it reads outward.
-        let centre = sheet["symbols"]
+        // Point the text away from the symbol body so it reads outward. A pin
+        // of a power symbol lies on its centre, so its own direction counts.
+        let symbol = sheet["symbols"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|s| s["ref"] == owner)
-            .and_then(|s| {
-                let xy = s["xy"].as_array()?;
-                Some([0, 1].map(|i| (xy[i].as_f64().unwrap_or(0.) * 1e6).round() as i64))
-            })
             .context("label owner not found")?;
-        let [dx, dy] = [at[0] - centre[0], at[1] - centre[1]];
+        let number = &label.pin[owner.len() + 1..];
+        let toward = sheet["defs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|d| d["lib"] == symbol["lib"])
+            .and_then(|d| d["pins"].as_array()?.iter().find(|p| p["number"] == number))
+            .and_then(|p| p["angle"].as_f64())
+            .context("label pin not found")?
+            .to_radians();
+        let origin = json!({"angle":symbol["angle"],"mirror":symbol["mirror"]});
+        let [dx, dy] = pin_xy(&origin, [-toward.cos(), -toward.sin()]);
         let angle = if dx.abs() >= dy.abs() {
-            if dx < 0 { 180 } else { 0 }
-        } else if dy < 0 {
+            if dx < 0. { 180 } else { 0 }
+        } else if dy < 0. {
             90
         } else {
             270
@@ -483,7 +691,7 @@ fn write(
     s: &str,
     op: &SheetEdit,
     project: &str,
-    is_root: bool,
+    path: Option<&str>,
     uuid: &mut dyn FnMut() -> Result<String>,
     external: &std::collections::BTreeMap<String, String>,
     load: &dyn Fn(&str) -> Result<String>,
@@ -593,6 +801,20 @@ fn write(
             let at = v.all("at").next().context("missing symbol position")?;
             let old = pos(at)?;
             patches.push((at.r.clone(), format!("(at {xy} {angle})")));
+            // A turned symbol gets its name and value placed again.
+            let cached = match v.field("lib_name") {
+                "" => a.lib.as_str(),
+                name => name,
+            };
+            let placed = defs
+                .all("symbol")
+                .find(|d| d.arg(1) == cached)
+                .filter(|_| angle_of(at) != f64::from(angle))
+                .map(|d| {
+                    let pose = json!({"angle":angle,"mirror":v.field("mirror")});
+                    field_text(d, &pose, v.field("unit").parse().unwrap_or(1), a.xy)
+                })
+                .transpose()?;
             let mut value_found = false;
             if let Some(name) = &a.footprint {
                 let mut existing = v.all("property").filter(|p| p.arg(1) == "Footprint");
@@ -624,7 +846,23 @@ fn write(
                         ));
                     }
                 }
-                if old != a.xy
+                let moved = placed.as_ref().filter(|_| !hidden_display(p)).and_then(
+                    |(at, turn, justify)| match p.arg(1) {
+                        "Reference" => Some((&at[0], turn, justify)),
+                        "Value" => Some((&at[1], turn, justify)),
+                        _ => None,
+                    },
+                );
+                if let (Some((at, turn, justify)), Some(q)) = (moved, p.all("at").next()) {
+                    patches.push((q.r.clone(), format!("(at {at} {turn})")));
+                    for e in p.all("effects") {
+                        for j in e.all("justify") {
+                            patches.push((j.r.clone(), String::new()));
+                        }
+                        let end = e.r.end - 1;
+                        patches.push((end..end, justify.to_string()));
+                    }
+                } else if old != a.xy
                     && let Some(q) = p.all("at").next()
                 {
                     let [x, y] = pos(q)?;
@@ -639,7 +877,12 @@ fn write(
             }
             ensure!(value_found, "missing value property");
         } else {
-            ensure!(is_root, "place new symbols on the root sheet");
+            let path = path.with_context(|| {
+                format!(
+                    "{} cannot go on this sheet: new symbols need the root sheet or a sheet used once directly below it",
+                    a.reference
+                )
+            })?;
             let installed = external.get(&a.lib).map(|src| root(src)).transpose()?;
             let def = lib
                 .all("symbol")
@@ -674,19 +917,37 @@ fn write(
                 patches.push((end..end, format!("\n{}", def.s)));
             }
             let r = &a.reference;
+            let prefix = catalog::prefix(prop(def, "Reference"));
             ensure!(
-                r.strip_prefix(catalog::prefix(prop(def, "Reference")))
+                r.strip_prefix(prefix)
                     .is_some_and(|num| num.parse::<u32>().is_ok_and(|v| v > 0)
-                        && num.bytes().all(|x| x.is_ascii_digit()))
-                    && used.insert((r.as_str(), unit))
-                    && refs
-                        .get(r.as_str())
-                        .is_none_or(|(lib, value)| units > 1 && *lib == a.lib && *value == text),
-                "invalid or duplicate reference"
+                        && num.bytes().all(|x| x.is_ascii_digit())),
+                "invalid reference {r}: {} parts are named {prefix}1, {prefix}2 and so on",
+                a.lib
+            );
+            if let Some((lib, value)) = refs.get(r.as_str()) {
+                let free = (1u32..)
+                    .map(|k| format!("{prefix}{k}"))
+                    .find(|k| {
+                        !refs.contains_key(k.as_str())
+                            && op.symbols.iter().all(|s| s.reference != *k)
+                    })
+                    .unwrap_or_default();
+                ensure!(
+                    units > 1,
+                    "duplicate reference {r}: this sheet already has {r}. The next free one is {free}. To change the existing part send its id"
+                );
+                ensure!(
+                    *lib == a.lib && *value == text,
+                    "duplicate reference {r}: units of one part need the same library symbol and value ({lib}, {value})"
+                );
+            }
+            ensure!(
+                used.insert((r.as_str(), unit)),
+                "duplicate reference {r}: unit {unit} is already on the sheet. {} has {units} units",
+                a.lib
             );
             refs.insert(r.as_str(), (a.lib.as_str(), text.clone()));
-            let root_id = n.field("uuid");
-            identifier(root_id)?;
             let id = uuid()?;
             let value = quoted(&text)?;
             let fields = hidden(&fields, &xy)?;
@@ -708,37 +969,9 @@ fn write(
                 "yes"
             };
             let project = quoted(project)?;
-            let [x, y] = a.xy;
-            let count = def.all("symbol").flat_map(|s| s.all("pin")).count() as i64;
-            let spacing = (count * 1_270_000 + 2_540_000).max(3_810_000);
             let hide_ref = if power { " (hide yes)" } else { "" };
-            let (top, bottom) = if installed.is_some() {
-                let label = |key: &str, dy: i64| -> Result<String> {
-                    if let Some(field) = def
-                        .all("property")
-                        .find(|p| p.arg(1) == key && p.all("at").next().is_some())
-                    {
-                        let offset = pin_xy(
-                            &json!({"angle":angle}),
-                            field.all("at").next().map(pair).unwrap_or_default(),
-                        );
-                        point([
-                            x + (offset[0] * 1e6).round() as i64,
-                            y + (offset[1] * 1e6).round() as i64,
-                        ])
-                    } else {
-                        point([x, y + dy])
-                    }
-                };
-                (label("Reference", -3_810_000)?, label("Value", 3_810_000)?)
-            } else if angle == 90 || angle == 270 {
-                (
-                    point([x + spacing, y - 1_270_000])?,
-                    point([x + spacing, y + 1_270_000])?,
-                )
-            } else {
-                (point([x, y - spacing])?, point([x, y + spacing])?)
-            };
+            let ([top, bottom], turn, justify) =
+                field_text(def, &json!({"angle":angle}), unit, a.xy)?;
             let mut pins = String::new();
             let mut remaining = a.alternates.clone();
             for pin in def
@@ -765,11 +998,11 @@ fn write(
             extra.push_str(&format!(
                 r#"
  (symbol (lib_id "{}") (at {xy} {angle}) (unit {unit}) (in_bom {bom}) (on_board {board}) (uuid "{id}")
- (property "Reference" "{r}" (at {top} 0) (effects (font (size 1 1)){hide_ref}))
- (property "Value" {value} (at {bottom} 0) (effects (font (size 1 1))))
+ (property "Reference" "{r}" (at {top} {turn}) (effects (font (size 1 1)){justify}{hide_ref}))
+ (property "Value" {value} (at {bottom} {turn}) (effects (font (size 1 1)){justify}))
  (property "Footprint" "{footprint}" (at {xy} 0) (effects (font (size 1 1)) (hide yes)))
  {fields} {pins}
- (instances (project {project} (path "/{root_id}" (reference "{r}") (unit {unit})))))"#,
+ (instances (project {project} (path "{path}" (reference "{r}") (unit {unit})))))"#,
                 a.lib
             ));
         }

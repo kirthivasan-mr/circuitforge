@@ -157,6 +157,145 @@ struct Via<'a> {
     drill: f64,
 }
 
+/// Nets that carry supply or ground current, from their names and pin types.
+fn power_nets<'a>(b: &Node<'a>) -> BTreeSet<&'a str> {
+    let mut nets = BTreeSet::new();
+    for f in b.all("footprint") {
+        let battery = property(f, "Reference").starts_with("BT");
+        for p in f.all("pad") {
+            let net = zone::net_name(b, p);
+            if !net.is_empty()
+                && !net.starts_with("unconnected-")
+                && (battery
+                    || review::ground(net)
+                    || review::supply(net)
+                    || p.field("pintype").starts_with("power_"))
+            {
+                nets.insert(net);
+            }
+        }
+    }
+    nets
+}
+/// Width to use for a current, rounded up to 0.05 mm and never below 0.25 mm.
+fn suggested(amps: f64, rise: f64, k: f64) -> f64 {
+    ((needed_width(amps, rise, COPPER_MM, k) * 20. - 1e-6).ceil() / 20.).max(0.25)
+}
+/// Track widths for the power nets, for use before routing.
+pub fn track_widths(text: &str, loads: &Loads) -> Result<Value> {
+    let b = root(text)?;
+    let rise = loads.temp_rise_c.unwrap_or(10.);
+    let mut missing = vec![];
+    let mut widths = vec![];
+    let mut nets = power_nets(&b);
+    let known = b.net_names();
+    nets.extend(
+        loads
+            .currents_a
+            .keys()
+            .filter_map(|n| known.iter().find(|k| *k == n)),
+    );
+    for net in nets {
+        let ground = review::ground(net);
+        let Some(&amps) = loads.currents_a.get(net) else {
+            missing.push(net);
+            if ground {
+                widths
+                    .push(json!({"net":net,"advice":"Use a ground pour instead of long tracks."}));
+            }
+            continue;
+        };
+        let nm = |k: f64| (suggested(amps, rise, k) * 1e6).round() as i64;
+        let mut item = json!({"net":net,"current_a":amps,"outer_width_nm":nm(OUTER),"inner_width_nm":nm(INNER)});
+        if ground {
+            item["advice"] = json!("Use a ground pour instead of long tracks.");
+        } else if suggested(amps, rise, OUTER) > 2. {
+            item["advice"] =
+                json!("Use a pour on this net. A track this wide does not fit most pads.");
+        }
+        widths.push(item);
+    }
+    Ok(json!({
+        "nets":widths,"missing_currents":missing,
+        "note":format!("IPC-2221, {COPPER_MM} mm copper, {rise} °C track warming. State the continuous current of the nets in missing_currents with currents_a. Use the suggested width, or give the user a reason for a wider one.")
+    }))
+}
+/// Tracks much wider than their current or their pad needs. Advice only: a wide
+/// track can be right, but then someone should know why.
+pub fn wide_tracks(text: &str, loads: &Loads) -> Result<Vec<Value>> {
+    const WIDE_MM: f64 = 1.;
+    let b = root(text)?;
+    let rise = loads.temp_rise_c.unwrap_or(10.);
+    let poured: BTreeSet<&str> = b.all("zone").map(|z| zone::net_name(&b, z)).collect();
+    let mut pads = vec![];
+    for f in b.all("footprint") {
+        let pose = f.all("at").next().context("missing footprint pose")?;
+        let origin = pos(pose)?.map(|v| v as f64 / 1e6);
+        let (sin, cos) = (-pose.arg(3).parse::<f64>().unwrap_or(0.))
+            .to_radians()
+            .sin_cos();
+        for p in f.all("pad") {
+            let (Some(at), Some(size)) = (p.all("at").next(), p.all("size").next()) else {
+                continue;
+            };
+            let [x, y] = pos(at)?.map(|v| v as f64 / 1e6);
+            let side = |i| size.arg(i).parse::<f64>().unwrap_or(0.);
+            pads.push((
+                zone::net_name(&b, p),
+                [origin[0] + cos * x - sin * y, origin[1] + sin * x + cos * y],
+                side(1).min(side(2)),
+                format!("{}.{}", property(f, "Reference"), p.arg(1)),
+            ));
+        }
+    }
+    let mut widest: BTreeMap<(&str, &str), (f64, Mm, Option<String>)> = BTreeMap::new();
+    for t in b.all("segment") {
+        let (net, layer, width) = (zone::net_name(&b, t), t.field("layer"), number(t, "width"));
+        if width + 1e-9 < WIDE_MM {
+            continue;
+        }
+        let ends = [mm(t, "start")?, mm(t, "end")?];
+        let pad = pads
+            .iter()
+            .find(|(n, at, small, _)| {
+                *n == net && width > small * 1.5 && ends.iter().any(|e| dist(*e, *at) < small / 2.)
+            })
+            .map(|(_, _, small, name)| format!("{name} is only {small} mm wide"));
+        let entry = widest.entry((net, layer)).or_insert((0., ends[0], None));
+        if width > entry.0 {
+            (entry.0, entry.1) = (width, ends[0]);
+        }
+        if entry.2.is_none() {
+            entry.2 = pad;
+        }
+    }
+    let mut out = vec![];
+    for ((net, layer), (width, at, pad)) in widest {
+        let mut reasons = vec![];
+        let amps = loads.currents_a.get(net);
+        let need = amps.map(|a| suggested(*a, rise, side(layer)));
+        match need {
+            Some(need) if width > (2.5 * need).max(need + 0.6) => reasons.push(format!(
+                "{} A needs about {need:.2} mm",
+                amps.copied().unwrap_or_default()
+            )),
+            None => reasons.push("no current is stated for this net".into()),
+            _ => (),
+        }
+        if review::ground(net) && !poured.contains(net) {
+            reasons.push("a ground pour is better than wide ground tracks".into());
+        }
+        reasons.extend(pad.map(|p| format!("pad {p}")));
+        if !reasons.is_empty() {
+            out.push(json!({
+                "kind":"wide_track","net":net,"layer":layer,"xy_nm":nm(at),"width_mm":width,"needed_mm":need,
+                "message":format!("{net} uses a {width} mm track on {layer}: {}. Narrow it, use a pour, or say why it is this wide.", reasons.join(", "))
+            }));
+        }
+    }
+    Ok(out)
+}
+
 /// `findings` hold what the stated loads break. `nets` and `parts` list each
 /// checked load, `unknown` what still needs a number.
 pub fn load_review(text: &str, loads: &Loads) -> Result<Value> {
@@ -304,7 +443,7 @@ pub fn load_review(text: &str, loads: &Loads) -> Result<Value> {
     let mut parts = vec![];
     let mut hot_unknown = BTreeSet::new();
     let mut ratings = vec![];
-    let mut power_nets = BTreeSet::new();
+    let mut power_nets = power_nets(&b);
     for f in b.all("footprint") {
         let r = property(f, "Reference");
         let layer = f.field("layer");
@@ -318,13 +457,6 @@ pub fn load_review(text: &str, loads: &Loads) -> Result<Value> {
             let net = zone::net_name(&b, p);
             if net.is_empty() || net.starts_with("unconnected-") {
                 continue;
-            }
-            if review::ground(net)
-                || review::supply(net)
-                || p.field("pintype").starts_with("power_")
-                || r.starts_with("BT")
-            {
-                power_nets.insert(net);
             }
             let [x, y] = p
                 .all("at")
@@ -590,6 +722,41 @@ mod tests {
         let many = (0..need).map(via).collect::<String>();
         assert!(kinds(&check(back + &many, 1.)?).is_empty());
         assert!(kinds(&check(pour("/GND", "F.Cu", 25.), 3.)?).contains(&"over_rating"));
+        Ok(())
+    }
+    #[test]
+    fn widths_are_suggested_before_and_questioned_after_routing() -> Result<()> {
+        let board = format!("(kicad_pcb (version 20260206) {PART})");
+        let v = track_widths(&board, &loads(3., 0.))?;
+        assert_eq!(v["missing_currents"], json!(["/GND"]));
+        let vcc = v["nets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["net"] == "/VCC")
+            .unwrap();
+        let width = vcc["outer_width_nm"].as_i64().unwrap();
+        assert!((1_350_000..1_450_000).contains(&width), "{vcc}");
+        let routed = |w: f64, extra: &str| {
+            format!(
+                r#"(kicad_pcb (version 20260206) {PART}(segment(start 45 50)(end 40 50)(width {w})(layer "F.Cu")(net "/VCC")(uuid "t")){extra})"#
+            )
+        };
+        assert!(wide_tracks(&routed(1.4, ""), &loads(3., 0.))?.is_empty());
+        let v = wide_tracks(&routed(3., ""), &loads(0.5, 0.))?;
+        assert_eq!(v[0]["kind"], "wide_track");
+        // Without a stated current a wide track asks for one. A normal one does not.
+        assert_eq!(wide_tracks(&routed(3., ""), &Loads::default())?.len(), 1);
+        assert!(wide_tracks(&routed(0.5, ""), &Loads::default())?.is_empty());
+        let at_pad = routed(1.6, "").replace("start 45 50", "start 50 50");
+        let v = wide_tracks(&at_pad, &loads(3., 0.))?;
+        assert!(
+            v[0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("U1.1 is only 1 mm"),
+            "{v:?}"
+        );
         Ok(())
     }
     #[test]

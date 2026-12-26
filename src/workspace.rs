@@ -418,8 +418,27 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
             v["offset"].as_u64().unwrap_or(0) as usize,
         ),
         "check" => project.baseline(v["revision"].as_str().context("missing revision")?),
-        "manufacture" => project.manufacture(v["revision"].as_str().context("revision required")?),
-        "layout" => project.layout(v["revision"].as_str().context("revision required")?, &[]),
+        "manufacture" => {
+            let list = |k: &str| -> Vec<String> {
+                serde_json::from_value(v[k].clone()).unwrap_or_default()
+            };
+            project.manufacture(
+                v["revision"].as_str().context("revision required")?,
+                &list("accept"),
+                &list("outputs"),
+            )
+        }
+        "fab_profiles" => {
+            use crate::project::quality;
+            let (profiles, problem) = quality::profiles();
+            Ok(json!({"profiles":profiles,"problem":problem,"file":quality::profile_file()?}))
+        }
+        "layout" => project.layout(
+            v["revision"].as_str().context("revision required")?,
+            &[],
+            &Default::default(),
+            &Default::default(),
+        ),
         "draft" => project.draft(serde_json::from_value(v["draft"].clone())?),
         "batch" => project.batch(serde_json::from_value(v["moves"].clone())?),
         "validate" => crate::api::call(project, "validate", v),
@@ -428,6 +447,11 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
         "agent_feed" => project.feed(v["after"].as_u64().unwrap_or(0)),
         "agent_candidate" => project.candidate_scene(v["tx"].as_str().context("transaction")?),
         "ping" => Ok(json!({})),
+        "progress" => Ok(crate::project::progress()),
+        "cancel" => {
+            crate::project::cancel();
+            Ok(json!({}))
+        }
         _ => bail!("unknown operation"),
     }
 }
@@ -504,6 +528,16 @@ pub fn start(args: &[String]) -> Result<()> {
     let app_window = open_window(&url)?;
     serve(server, host, key, root, initial, app_window, true)
 }
+/// Operations that wait for KiCad. None of them changes which project is open.
+const LONG: [&str; 7] = [
+    "check",
+    "draft",
+    "batch",
+    "erc",
+    "layout",
+    "manufacture",
+    "transaction",
+];
 /// Answer the workspace page. With `idle_exit` the session ends after five
 /// minutes without requests (the browser window was closed).
 fn serve(
@@ -608,6 +642,8 @@ fn serve(
                     "\n",
                     include_str!("../ui/studio.js"),
                     "\n",
+                    include_str!("../ui/text.js"),
+                    "\n",
                     include_str!("../ui/copper.js"),
                     "\n",
                     include_str!("../ui/chat.js"),
@@ -624,9 +660,41 @@ fn serve(
                 ("text/css", include_str!("../ui/style.css").to_string())
             }
             (&Method::Post, "/api") if authorized => {
-                let result = serde_json::from_reader(req.as_reader().take(16 << 20))
-                    .map_err(anyhow::Error::from)
-                    .and_then(|v| action(&root, &mut project, &initial.to_string_lossy(), v));
+                let input: Result<Value> =
+                    serde_json::from_reader(req.as_reader().take(16 << 20)).map_err(Into::into);
+                let op = input
+                    .as_ref()
+                    .ok()
+                    .and_then(|v| v["op"].as_str())
+                    .unwrap_or_default();
+                // Checks run KiCad for a while. Another thread does them, so that the
+                // page can show progress and cancel.
+                if LONG.contains(&op) && project.is_some() {
+                    last = Instant::now();
+                    let mut project = project.clone();
+                    let (root, initial, running) = (root.clone(), initial.clone(), exports.clone());
+                    crate::project::begin();
+                    std::thread::spawn(move || {
+                        let _running = running;
+                        let body = input
+                            .and_then(|v| {
+                                action(&root, &mut project, &initial.to_string_lossy(), v)
+                            })
+                            .unwrap_or_else(|e| json!({"error":format!("{e:#}")}))
+                            .to_string();
+                        let _ = req.respond(
+                            Response::from_string(body)
+                                .with_header(header(
+                                    "Content-Type",
+                                    "application/json; charset=utf-8",
+                                ))
+                                .with_header(header("Cache-Control", "no-store")),
+                        );
+                    });
+                    continue;
+                }
+                let result =
+                    input.and_then(|v| action(&root, &mut project, &initial.to_string_lossy(), v));
                 last = Instant::now();
                 (
                     "application/json",

@@ -99,7 +99,8 @@ try:
     route["vias"] = [via]
     broken = tool("cf_draft", routes=routes, **args)
     v = broken["validation"]
-    assert not v["allowed"] and v["unrouted"] > 0, v
+    # A new layout may be saved with open connections, but only marked as such.
+    assert v["routing"] == "not routed" and v["unrouted"] > 0, v
     route["vias"] = [dict(via, size_nm=3200000), dict(via, point=2)]
     bad = tool("cf_draft", routes=routes, **args)
     v = bad["validation"]

@@ -145,21 +145,13 @@ try:
         route("R1.2", "R2.1"),
         route("J1.3", "R2.2", (27.5, 29.04), (66, 29.04)),
     ]
-    # 5. Missing one net: KiCad reports an unconnected pair, so commit is blocked.
+    # 5. Missing one net: a new layout may be saved like this, clearly marked.
     partial = tool("cf_draft", revision=rev, layout=layout["digest"], routes=routes[:3])
-    assert partial["validation"]["allowed"] is False
+    assert partial["validation"]["allowed"] is True, partial["validation"]
     assert partial["validation"]["unrouted"] == 1, partial
-    assert any(
-        f["type"] == "unconnected_items"
-        for f in partial["validation"]["new_or_uncertain"]
-    )
-    blocked = tool(
-        "cf_transaction",
-        transaction=partial["transaction"],
-        action="commit",
-        digest=partial["digest"],
-    )
-    assert "rejected" in blocked["error"], blocked
+    assert partial["validation"]["routing"] == "not routed", partial["validation"]
+    dropped = tool("cf_transaction", transaction=partial["transaction"], action="abort")
+    assert dropped["aborted"], dropped
     # 6. Fully routed: allowed, committed and reopened.
     done = tool("cf_draft", revision=rev, layout=layout["digest"], routes=routes)
     assert done["validation"]["allowed"] is True, done["validation"]

@@ -1,5 +1,6 @@
 """Connect agents: finds agents in a fake profile and changes only their CircuitForge entry."""
 
+import lab  # noqa: F401
 import json
 import os
 import shutil

@@ -22,7 +22,7 @@ use std::{
 const STEP: i64 = 50_000;
 const WALL: u16 = u16::MAX;
 const INF: u32 = u32::MAX;
-pub(super) const LAYERS: [&str; 8] = [
+pub const LAYERS: [&str; 8] = [
     "F.Cu", "B.Cu", "In1.Cu", "In2.Cu", "In3.Cu", "In4.Cu", "In5.Cu", "In6.Cu",
 ];
 type Pt = [i64; 2];
@@ -46,6 +46,11 @@ fn sq(x: i64) -> i64 {
     x * x
 }
 fn distance(p: Pt, pad: &Land) -> i64 {
+    if let Some(t) = &pad.tilt {
+        let q = super::turned([p[0] - t.mid[0], p[1] - t.mid[1]], -t.angle);
+        let [dx, dy] = [0, 1].map(|k| (q[k].abs() - t.half[k] + pad.radius).max(0));
+        return ((sq(dx) + sq(dy)) as f64).sqrt() as i64 - pad.radius;
+    }
     let [dx, dy] = [0, 1].map(|k| {
         (pad.lo[k] + pad.radius - p[k])
             .max(p[k] - pad.hi[k] + pad.radius)
@@ -357,6 +362,7 @@ fn obstacles(
     ids: &BTreeMap<String, u16>,
     s: Prof,
     mine: &dyn Fn(u16) -> bool,
+    necks: &[Neck],
     deadline: Instant,
 ) -> Result<(Vec<Cell>, Vec<Pin>)> {
     let wall = Cell {
@@ -476,7 +482,14 @@ fn obstacles(
         };
         let size = [0, 1].map(|k| p.hi[k] - p.lo[k]);
         let k = usize::from(size[1] > size[0]);
-        if p.plated || size[1 - k] > 350_000 || size[k] < 2 * size[1 - k] {
+        if p.plated || p.tilt.is_some() || size[1 - k] > 350_000 || size[k] < 2 * size[1 - k] {
+            continue;
+        }
+        // Full-width channels at this pitch would close each other.
+        if necks
+            .iter()
+            .any(|n| n.net == net && distance(g.xy(n.from), p) <= 0)
+        {
             continue;
         }
         let cl = class(d, &p.net);
@@ -530,13 +543,22 @@ fn obstacles(
             if let Some(i) = best {
                 sites.push(i + l * g.n)
             }
+            for n in necks.iter().filter(|n| n.net == net && n.layer == l) {
+                if distance(g.xy(n.from), p) <= 0 && accepts(cells[n.to].track[l], net) {
+                    sites.push(n.to + l * g.n)
+                }
+            }
         }
-        ensure!(
-            !sites.is_empty(),
-            "no legal track access to {} at {:?}",
-            p.net,
-            p.center
-        );
+        if sites.is_empty() {
+            // Enclosed by other copper: this pad is reported as missed, and the
+            // rest of the board is still routed.
+            let l = p.mask.trailing_zeros() as usize;
+            let i = g
+                .rect(p.center, p.center, STEP)
+                .next()
+                .with_context(|| format!("{} is outside the board", p.terminal))?;
+            sites.push(i + l * g.n);
+        }
         pins.push(Pin {
             terminal: p.terminal.clone(),
             pad: Some(index),
@@ -548,6 +570,116 @@ fn obstacles(
     Ok((cells, pins))
 }
 
+/// A short narrow piece from a pad whose neighbours are too close for a track
+/// of the net's width, straight out to the first place where that width fits.
+struct Neck {
+    net: u16,
+    /// Cells on the board plane, without the layer.
+    from: usize,
+    to: usize,
+    layer: usize,
+    width: i64,
+    clearance: i64,
+}
+impl Neck {
+    /// Keep other nets off a narrow piece that is in use.
+    fn stamp(&self, g: &Grid, cells: &mut [Cell], s: Prof) {
+        let c = self.clearance.max(s.clearance);
+        let [a, b] = [g.xy(self.from.min(self.to)), g.xy(self.from.max(self.to))];
+        let reach = (self.width + s.width) / 2 + c;
+        let via = (self.width + s.via) / 2 + c;
+        for i in g.rect(a, b, reach.max(via)) {
+            let q = g.xy(i);
+            let gap = sq(q[0] - q[0].clamp(a[0], b[0])) + sq(q[1] - q[1].clamp(a[1], b[1]));
+            if gap < sq(reach) {
+                merge(&mut cells[i].track[self.layer], self.net)
+            }
+            if gap < sq(via) {
+                merge(&mut cells[i].via, self.net)
+            }
+        }
+    }
+}
+fn necks(d: &Design, g: &Grid, ids: &BTreeMap<String, u16>) -> Vec<Neck> {
+    const REACH: i64 = 3_000_000;
+    let mut out = vec![];
+    for p in &d.pads {
+        let Some(&net) = ids.get(&p.net) else {
+            continue;
+        };
+        if p.plated || p.tilt.is_some() || p.mask.count_ones() != 1 {
+            continue;
+        }
+        let cl = class(d, &p.net);
+        let near: Vec<&Land> = d
+            .pads
+            .iter()
+            .filter(|q| {
+                q.net != p.net
+                    && q.mask & p.mask != 0
+                    && (0..2).all(|k| q.lo[k] - REACH <= p.hi[k] && p.lo[k] - REACH <= q.hi[k])
+            })
+            .collect();
+        // Room for half a track at a point, after clearance.
+        let room = |at: Pt| {
+            let pads = near
+                .iter()
+                .map(|q| distance(at, q) - cl.clearance.max(class(d, &q.net).clearance) - 2500)
+                .min()
+                .unwrap_or(i64::MAX);
+            let areas = d
+                .keepouts
+                .iter()
+                .filter(|z| z.mask & p.mask != 0)
+                .map(|z| polygon(at, &z.pts) - 6000)
+                .min()
+                .unwrap_or(i64::MAX);
+            pads.min(areas)
+        };
+        let Some(from) = g
+            .rect(p.lo, p.hi, 0)
+            .filter(|&i| distance(g.xy(i), p) <= 0)
+            .min_by_key(|&i| {
+                let q = g.xy(i);
+                sq(q[0] - p.center[0]) + sq(q[1] - p.center[1])
+            })
+        else {
+            continue;
+        };
+        let here = room(g.xy(from));
+        let width = cl.width.min(2 * here / 10_000 * 10_000);
+        if here >= cl.width / 2 || width < d.least {
+            continue;
+        }
+        let long = usize::from(p.hi[1] - p.lo[1] > p.hi[0] - p.lo[0]);
+        let stride = if long == 0 { 1 } else { g.w as isize };
+        for sign in [-1, 1] {
+            for step in 1..=(REACH / STEP) as isize {
+                let to = from as isize + sign * step * stride;
+                let same_line = long == 1 || to.div_euclid(g.w as isize) == (from / g.w) as isize;
+                if to < 0 || to as usize >= g.n || !same_line {
+                    break;
+                }
+                let free = room(g.xy(to as usize));
+                if free < width / 2 {
+                    break;
+                }
+                if free >= cl.width / 2 {
+                    out.push(Neck {
+                        net,
+                        from,
+                        to: to as usize,
+                        layer: p.mask.trailing_zeros() as usize,
+                        width,
+                        clearance: cl.clearance,
+                    });
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
 fn links(g: &Grid, pins: &[Pin], fixed: &[Fixed], skip: &BTreeSet<u16>) -> Vec<Link> {
     let mut edges = vec![];
     for (a, p) in pins.iter().enumerate() {
@@ -763,15 +895,16 @@ pub fn constrained(
         })
         .collect();
     ensure!(
-        g.n * profiles.len() <= 16_000_000,
+        g.n * profiles.len() <= 32_000_000,
         "board too large for {} distinct net class profiles",
         profiles.len()
     );
+    let necks = necks(d, &g, &ids);
     let mut base: Planes = vec![];
     let mut pins: Vec<Pin> = vec![];
     for (k, &prof) in profiles.iter().enumerate() {
         let mine = |net: u16| plane[net as usize] == k;
-        let (cells, found) = obstacles(d, &g, &ids, prof, &mine, deadline)?;
+        let (cells, found) = obstacles(d, &g, &ids, prof, &mine, &necks, deadline)?;
         base.push(cells);
         pins.extend(found);
     }
@@ -805,6 +938,10 @@ pub fn constrained(
         })
         .collect();
     let mut search = Search::new(g.n * g.layers, deadline);
+    let mut neck_at = BTreeMap::<usize, Vec<&Neck>>::new();
+    for n in &necks {
+        neck_at.entry(n.to + n.layer * g.n).or_default().push(n);
+    }
     let stamp_one = |cells: &mut [Cell], k: usize, net: u16, path: &[usize]| {
         let (trace, via) = &brushes[plane[net as usize]][k];
         for (j, &i) in path.iter().enumerate() {
@@ -812,6 +949,11 @@ pub fn constrained(
                 via.stamp(cells, i % g.n, None, net)
             } else {
                 trace.stamp(cells, i % g.n, Some(i / g.n), net)
+            }
+        }
+        for end in path.first().into_iter().chain(path.last()) {
+            for n in neck_at.get(end).into_iter().flatten() {
+                n.stamp(&g, cells, profiles[k])
             }
         }
     };
@@ -999,6 +1141,28 @@ pub fn constrained(
         zones: plan.zones.clone(),
     };
     let net_name = |net: u16| &names[net as usize - 1];
+    // A narrow piece is drawn where a track starts or ends at its outer end.
+    let ends: BTreeSet<usize> = fixed
+        .iter()
+        .map(|f| &f.path)
+        .chain(&fan_paths)
+        .chain(&paths)
+        .filter(|p| !p.is_empty())
+        .flat_map(|p| [p[0], p[p.len() - 1]])
+        .collect();
+    let mut narrowed = 0;
+    for n in &necks {
+        if ends.contains(&(n.to + n.layer * g.n)) {
+            narrowed += 1;
+            out.routes.push(Route {
+                points: vec![g.xy(n.from), g.xy(n.to)],
+                net: net_name(n.net).clone(),
+                width_nm: n.width,
+                layer: LAYERS[n.layer].into(),
+                vias: vec![],
+            });
+        }
+    }
     for leg in fixed {
         let net = pins[leg.a].net;
         emit(
@@ -1060,7 +1224,7 @@ pub fn constrained(
         .map(|c| json!({"name":c.name,"track_width_nm":c.width,"clearance_nm":c.clearance,"via_diameter_nm":c.via,"via_drill_nm":c.drill,"routed_nets":class_nets.get(c.name.as_str()).copied().unwrap_or(0)}))
         .collect();
     let outline = json!({"loops":d.outline.len(),"cutouts":d.outline.len()-1,"vertices":d.outline.iter().map(Vec::len).sum::<usize>(),"rectangular":d.outline.len()==1&&d.outline[0].len()==4});
-    let report = json!({"preserved":kept.report,"constraints":constraints,"planes":plan.report(&fan_paths.iter().map(|p| !p.is_empty()).collect::<Vec<_>>()),"net_classes":classes,"outline":outline,"layer_segments":layer_segments,"backend":"native-rust","grid_nm":STEP,"elapsed_ms":begin.elapsed().as_millis(),"passes_limit":passes,"misses_per_pass":history,"missed":missed,"access_windows":d.access_windows,"segments":out.routes.iter().map(|r|r.points.len()-1).sum::<usize>(),"vias":out.vias.len(),"initial_vias":initial_vias,"optimized_nets":improvements});
+    let report = json!({"preserved":kept.report,"constraints":constraints,"planes":plan.report(&fan_paths.iter().map(|p| !p.is_empty()).collect::<Vec<_>>()),"net_classes":classes,"outline":outline,"layer_segments":layer_segments,"backend":"native-rust","grid_nm":STEP,"elapsed_ms":begin.elapsed().as_millis(),"passes_limit":passes,"misses_per_pass":history,"missed":missed,"access_windows":d.access_windows,"narrowed_at_pads":narrowed,"segments":out.routes.iter().map(|r|r.points.len()-1).sum::<usize>(),"vias":out.vias.len(),"initial_vias":initial_vias,"optimized_nets":improvements});
     Ok((out, report))
 }
 
@@ -1080,6 +1244,63 @@ mod tests {
     }
     fn run(input: &str) -> Result<(Copper, Value)> {
         route(input, &Value::Null, None, 3, Duration::from_secs(4))
+    }
+    #[test]
+    fn routes_parts_on_the_back_and_at_any_angle() {
+        // The second pad sits on the back, in a part turned by 30 degrees.
+        let b = r#"(kicad_pcb (version 20241229)(layers (0 "F.Cu" signal)(2 "B.Cu" signal))
+            (gr_rect(start 0 0)(end 14 8)(layer "Edge.Cuts"))(net 1 "Signal")
+            (footprint "A"(layer "F.Cu")(at 2 4)
+            (pad "1" smd rect(at 0 0)(size 1 1)(layers "F.Cu")(net 1 "Signal")))
+            (footprint "B"(layer "B.Cu")(at 10 4 30)
+            (pad "1" smd rect(at 1 0 30)(size 2 0.4)(layers "B.Cu")(net 1 "Signal"))))"#;
+        let (c, _) = run(b).unwrap();
+        assert_eq!(c.vias.len(), 1);
+        let end = c
+            .routes
+            .iter()
+            .filter(|r| r.layer == "B.Cu")
+            .flat_map(|r| [r.points[0], *r.points.last().unwrap()])
+            .map(|p| {
+                let q = crate::board::turned([p[0] - 10_866_025, p[1] - 3_500_000], -30.);
+                q[0].abs().max(5 * q[1].abs())
+            })
+            .min()
+            .unwrap();
+        assert!(end <= 1_000_000, "ends {end} nm from the pad");
+    }
+    #[test]
+    fn narrows_tracks_at_fine_pitch_pads() {
+        let pad = |n: usize, x: f64, y: f64| {
+            format!(
+                r#"(pad "{n}" smd rect(at {x} {y})(size 0.3 1.2)(layers "F.Cu")(net {n} "N{n}"))"#
+            )
+        };
+        let row = |y: f64, from: usize| -> String {
+            (0..3).map(|i| pad(from + i, i as f64 * 0.5, y)).collect()
+        };
+        let far: String = (0..3)
+            .map(|i| pad(1 + i, i as f64 * 3. - 2.5, 8.))
+            .collect();
+        let b = format!(
+            r#"(kicad_pcb (version 20241229)(layers (0 "F.Cu" signal)(2 "B.Cu" signal))
+            (gr_rect(start 0 0)(end 14 14)(layer "Edge.Cuts"))(net 1 "N1")(net 2 "N2")(net 3 "N3")
+            (footprint "IC"(layer "F.Cu")(at 6 2){}{far}))"#,
+            row(0., 1)
+        );
+        let settings = json!({"net_settings":{"classes":[{"name":"Default","track_width":0.6,"clearance":0.15,"via_diameter":0.8,"via_drill":0.4}]}});
+        let (c, report) = route(&b, &settings, None, 6, Duration::from_secs(8)).unwrap();
+        assert_eq!(report["missed"].as_array().unwrap().len(), 0, "{report}");
+        assert!(
+            report["narrowed_at_pads"].as_u64().unwrap() >= 1,
+            "{report}"
+        );
+        assert!(
+            c.routes
+                .iter()
+                .any(|r| r.width_nm < 600_000 && r.width_nm >= 150_000)
+        );
+        assert!(c.routes.iter().any(|r| r.width_nm == 600_000));
     }
     #[test]
     fn inner_layer_crossing() {

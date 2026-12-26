@@ -1,5 +1,6 @@
 """First run introduction, project chooser and command palette, with a fake profile."""
 
+import lab  # noqa: F401
 import json
 import os
 import shutil

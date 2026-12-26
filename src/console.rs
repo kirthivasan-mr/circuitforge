@@ -88,6 +88,8 @@ fn session(p: &Project) -> Result<()> {
                 x_nm,
                 y_nm,
                 turns: 0,
+                flip: false,
+                tracks: Default::default(),
             })?;
             let v = &result["validation"];
             println!(

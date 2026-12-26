@@ -77,7 +77,7 @@ The 19 December incremental checks used KiCad 10.0.8. The single break was close
 
 ## Limits
 
-This is an original Rust routing engine for the CircuitForge workflow. It does not reproduce all upstream Freerouting features. Use a rectangular board with front footprints at quarter turns and a single net class. Existing pours, copper drawings, curved or off-grid tracks, arbitrary outlines, blind or buried vias, shove routing and dedicated power-plane planning are unsupported. The grid is bounded to 20 million layer positions and 2048 lands. Search is heuristic and bounded. Very tight escapes or large boards can fail. Custom polygon pads use conservative bounds. Independent physical and electrical review remains necessary.
+This is an original Rust routing engine for the CircuitForge workflow. It does not reproduce all upstream Freerouting features. Footprints can be on either side and at any angle. Board edges drawn inside footprints, such as a USB cutout, count as outline. An open outline is reported with its position. New blind or buried vias and curved tracks are unsupported. The grid is bounded to 20 million layer positions and 2048 lands. Search is heuristic and bounded. Very tight escapes or large boards can fail. Custom polygon pads use conservative bounds. Independent physical and electrical review remains necessary.
 
 ## Verification
 
@@ -131,4 +131,8 @@ The suite rebuilds `output/Routing-Suite/Logger-Input` from the placed logger (`
 
 All stages keep the same four existing silkscreen warnings (J1 edge, C3/C2). The planes and classes are test settings chosen to exercise the router, not an electrical review: check plane return paths, the split between supply and ground, current capacity of the 0.3 mm power class, and impedance. The editor run of the same shove reported identical results in the Design checks tab.
 
-Remaining limits: no neck-down, so a class wider than a fine-pitch pin allows cannot enter it; no push-and-shove of individual segments without rerouting; no curved new copper; via padstacks are unsupported; and the grid stays at 50 µm.
+Where the neighbours of a pad leave no room for the class width, a short narrower piece leads straight out of the pad (`narrowed_at_pads`), never below the board minimum. A pad without any legal access is reported as missed, and the rest is routed.
+
+Measured on 26 December 2026: Tiny Tapeout (309 footprints, 5 net classes) needs about 25 million grid cells, 3 to 7 s in the router and 720 MB of memory. The limit is therefore 32 million cells over all net class profiles (it was 16 million).
+
+Remaining limits: no push-and-shove of individual segments without rerouting; no curved new copper; via padstacks are unsupported; and the grid stays at 50 µm.

@@ -19,6 +19,7 @@ const icons = {
   spark: 'M10 3Q10 12 2 13Q10 14 10 22Q11 14 19 13Q11 12 10 3M19 2v6m-3-3h6',
   book: 'M4 3v18m5-18v18m4-17 6 16',
   rotate: 'M3 4v6h6M3 10a9 9 0 1 1 2 8',
+  flip: 'M12 2v20M9 6L3 18h6zM15 6l6 12h-6z',
   trace: 'M2 18h8l10-10V3M2 15v6h3v-6zM17 3h6v3h-6z',
   via: 'M20 12a8 8 0 11-16 0 8 8 0 1116 0M15 12a3 3 0 11-6 0 3 3 0 116 0',
   trash: 'M3 6h18M9 6V3h6v3M6 7l1 14h10l1-14M10 10v7m4-7v7',
@@ -166,6 +167,8 @@ function events() {
         ' warnings or exclusions · ' + v.unrouted + ' unrouted',
       v.allowed ? 'good' : 'bad',
     );
+    if (v.notice) row('KiCad version', v.notice);
+    if (v.routing) row('Routing', v.unrouted + ' connections are ' + v.routing + ' yet. You can save this and route later. Export needs all of them.');
     if (v.fab_profile) {
       const f = v.fab_profile, r = f.rules_mm;
       row('Fabrication profile', f.copper_layers + ' layers · ' + f.finish + ' · minimums in mm · track ' + r.min_track_width +
@@ -205,8 +208,8 @@ function events() {
     for (const w of v.route_feedback?.warnings || [])
       row(w.net, (w.kind === 'sharp_bend' ? 'Sharp bend' : 'Off-angle segment') + ' at ' + w.xy_nm.map(n => n / 1e6).join(', ') + ' mm')
         .onclick = () => { setView(false); center(...w.xy_nm.map(n => n / 1e6)); };
-    for(const issue of v.manufacturing_issues || [])
-      row('Manufacturing blocked',issue.message || issue.error || 'Board exceeds twice the placement envelope. Resize the outline.', 'bad');
+    for (const issue of v.manufacturing_issues || []) row('Confirm before export', issueText(issue));
+    for (const s of v.crowded_symbols || []) row('Schematic', s.message);
     for(const issue of v.blocking_findings || []) {
       const at=issue.items?.[0]?.pos;
       const item=row(issue.type,issue.description+(at?' at '+at.x+', '+at.y+' mm':''),'bad');
@@ -267,6 +270,9 @@ function events() {
     if (v.findings.length === 80) row('Report', 'Showing the first 80 findings and all new errors.');
   }
 }
+const issueText = (i) =>
+  (i.reference && !i.message?.includes(i.reference) ? i.reference + ': ' : '') +
+  (i.message || i.error || 'The board is more than twice as large as its parts need. Resize the outline if that is not intended.');
 function switchTab(t) {
   tab = t;
   for (const k of ['issues', 'activity', 'changes', 'erc']) $(k).classList.toggle('active', k === t);
@@ -362,9 +368,9 @@ function controls() {
     for (const id of ['chat', 'route', 'library', 'three', 'generate']) $(id).disabled = true;
   }
   if (following)
-    for (const id of ['save', 'reset', 'chat', 'manufacture', 'apply', 'x', 'y', 'generate', 'rotate', 'delete', 'route', 'library', 'value', 'undo', 'redo'])
+    for (const id of ['save', 'reset', 'chat', 'manufacture', 'apply', 'x', 'y', 'generate', 'rotate', 'flip', 'delete', 'route', 'library', 'value', 'undo', 'redo'])
       if ($(id)) $(id).disabled = true;
-  if (following) $('editValue').querySelector('button').disabled = true;
+  if (following) $('editValue').querySelector('button').disabled = $('flip').disabled = true;
   if (viewerSession) {
     for (const id of ['save','chat']) $(id).disabled = true;
   }
@@ -453,6 +459,10 @@ function configureLayers(data) {
   const inner = [...new Set([...(data.layers || []), ...scene.tracks.map(t=>t.layer)])].filter(l=>/^In\d+\.Cu$/.test(l));
   const colors = ['#bb8afb','#45c8a6','#f1ab5a','#e673c9','#87cbed','#cce775'];
   inner.forEach((l,i)=>palette[l]=colors[i%colors.length]);
+  const routing = $('copper').value;
+  $('copper').replaceChildren(...['F.Cu', ...inner.filter((l) => (data.layers || []).includes(l)), 'B.Cu'].map((l) => new Option(l)));
+  $('copper').value = routing;
+  if (!$('copper').value) $('copper').value = 'F.Cu';
   layerList = ['F.Cu', ...inner, 'B.Cu','Pads','Vias','F.SilkS','B.SilkS','Labels','Zones','Edge.Cuts'];
   hidden = new Set([...(model.follow && scene.zone_outlines?.length ? [] : ['Zones']), 'B.SilkS']);
 }
@@ -832,6 +842,7 @@ function draw() {
       c.strokeText(text, x, y);
       c.fillText(text, x, y);
     }
+  drawConflicts();
   for (const p of edits()) {
     c.strokeStyle = '#fdbf69';
     c.lineWidth = 1.5;
@@ -1084,16 +1095,30 @@ async function task(message, fn) {
   controls();
   $('hint').textContent = message;
   clearTimeout(notice);
+  // KiCad can need minutes on a large board: show what it does and offer Cancel.
+  const watch = setInterval(async () => {
+    const { step, seconds } = await api('progress').catch(() => ({}));
+    if (!busy || !step) return ($('stopCheck').hidden = true);
+    $('hint').textContent = step + ' in KiCad · ' + seconds + ' s';
+    $('stopCheck').hidden = false;
+  }, 1000);
   try {
     await fn();
     $('hint').textContent = '';
   } catch (e) {
     fail(e);
   } finally {
+    clearInterval(watch);
+    $('stopCheck').hidden = true;
     busy = false;
     controls();
   }
 }
+$('stopCheck').onclick = () => {
+  $('stopCheck').hidden = true;
+  $('hint').textContent = 'Stopping…';
+  api('cancel').catch(fail);
+};
 function buildParts(data) {
   parts = data.footprints
     .map((f) => {
@@ -1190,6 +1215,8 @@ function showModel(next, file, keep = false) {
     'good',
   );
   if (!keep) offerRecovery();
+  if (!keep && model.skipped?.length)
+    log('Not copied into checks: ' + model.skipped.map((s) => s.name + ' (' + s.why + ')').join(', '));
   if (keep) {
     recovering=false;
     historyLog.push(...kept);
@@ -1201,6 +1228,7 @@ function showModel(next, file, keep = false) {
 // Editing returns when it stops. The agent's checked transactions remain the
 // only way its changes are saved.
 let following = false,
+  waiting = false, // The agent paused or dropped its draft, which stays on screen.
   feedAt = 0,
   polling = false,
   lastEvent = null;
@@ -1235,9 +1263,13 @@ function describe(e) {
       if (e.zones) bits.push(e.zones + ' zone(s) on ' + [...new Set(e.zone_nets || [])].join(', '));
       if (e.islands) bits.push(e.islands + ' island(s) kept');
       if (e.empty_zones) bits.push(e.empty_zones + ' empty zone(s)');
-      const result = e.allowed ? 'checks passed' : 'blocked by checks (' + (e.new_errors || 0) + ' new)';
+      const why = e.reasons || [];
+      const result = e.allowed
+        ? 'checks passed'
+        : 'blocked: ' + (why.slice(0, 3).join('; ') || (e.new_errors || 0) + ' new error(s)') + (why.length > 3 ? '; and more' : '');
       const extra =
-        (e.unrouted ? '  ·  ' + e.unrouted + ' unrouted' : '') +
+        (e.unrouted ? '  ·  ' + (e.routing || 'unrouted') + ', ' + e.unrouted + ' connection(s) open' : '') +
+        (e.silk ? '  ·  ' + e.silk + ' silkscreen overlap(s)' : '') +
         (e.polarity ? '  ·  ' + e.polarity + ' polarity warning(s)' : '');
       return ['Agent draft: ' + (bits.join(', ') || 'no changes') + '  ·  ' + result + extra, e.allowed ? 'good' : 'bad'];
     }
@@ -1298,8 +1330,9 @@ async function followEvent(e) {
     }
     return;
   }
-  if (e.tool === 'transaction' && e.action === 'abort' && model.follow === 'draft' && model.tx === e.tx) {
-    await followShow(await api('load'), 'Draft aborted');
+  // A dropped draft stays on screen until the next draft or save replaces it.
+  if (e.tool === 'transaction' && e.action === 'abort') {
+    if (draftShown()) followState('Draft dropped · not saved');
     return;
   }
   if (e.tool === 'draft' && e.tx) {
@@ -1332,6 +1365,19 @@ const fresh = (e) => Date.now() - e.t < (running(e) ? AGENT_CALL : AGENT_IDLE);
 const saves = (e) => !e.error && e.tool === 'transaction' && e.output && ['commit', 'undo'].includes(e.action);
 // Unsaved work, open proposals and the 3D view are never replaced by agent activity.
 const held = () => !following && !!(recovering || viewerSession || line || preview?.transaction || pendingCount());
+// An agent's draft or placement preview is on screen instead of the saved project.
+const draftShown = () => following && ['draft', 'preview'].includes(model.follow);
+function setWaiting(on) {
+  if (waiting === on) return;
+  waiting = on;
+  $('followBadge').classList.toggle('waiting', on);
+  $('followTitle').textContent = on ? 'Waiting for agent' : 'Agent working';
+  $('followEnd').hidden = !on;
+  if (on) followState('This draft is not saved');
+}
+$('followEnd').onclick = () => {
+  if (following && !busy) task('Opening the saved project…', stopFollow);
+};
 function agentBadge(on) {
   $('followBadge').hidden = !on;
   if (on && held())
@@ -1344,15 +1390,19 @@ async function agentTick() {
   const events = feed.events;
   if (events.length) lastEvent = events.at(-1);
   const working = !!lastEvent && fresh(lastEvent);
-  agentBadge(working);
+  agentBadge(working || draftShown());
   // Leave the events unread; they are shown once the user's own work is done.
   if (held()) return;
   feedAt = feed.next;
   if (!working) {
     if (events.some(saves)) await showSaved();
-    if (following) await stopFollow();
+    // Agents pause to think. Their last draft stays until something replaces it
+    // or the user asks for the saved project.
+    if (draftShown()) setWaiting(true);
+    else if (following) await stopFollow();
     return;
   }
+  setWaiting(false);
   const dropped = new Set(events.filter((e) => e.action === 'abort').map((e) => e.tx));
   for (const [i, e] of events.entries()) {
     if (!fresh(e)) {
@@ -1395,6 +1445,7 @@ function startFollow() {
 }
 function endFollowView() {
   following = false;
+  setWaiting(false);
   lastEvent = null;
   document.body.classList.remove('following');
   $('followBadge').hidden = true;
@@ -1464,8 +1515,15 @@ $('syncBoard').onclick = () => task('Checking linked footprints and copper...', 
     (v.allowed ? 'Ready for review and saving.' : 'Save blocked. See Design checks.');
   $('pcbChanges').showModal();
 });
-$('fabRules').onclick = () => {
-  $('profileName').value = model.rules?.fab_profile || (model.layers.filter(l => l.endsWith('.Cu')).length === 4 ? 'generic_4layer' : 'generic_2layer');
+$('fabRules').onclick = async () => {
+  const { profiles, problem, file } = await api('fab_profiles').catch((e) => (fail(e), {}));
+  if (!profiles) return;
+  $('profileName').replaceChildren(...profiles.map((p) =>
+    new Option(p.name + (/layer/i.test(p.name) ? '' : ' · ' + p.copper_layers + ' layers') + ' · ' + p.rules_mm.min_track_width.toFixed(2) + ' mm track, ' +
+      p.rules_mm.min_clearance.toFixed(2) + ' mm gap · ' + p.finish, p.id)));
+  $('profileName').value = model.rules?.fab_profile || 'generic_' + model.layers.filter((l) => l.endsWith('.Cu')).length + 'layer';
+  if (!$('profileName').value) $('profileName').selectedIndex = 0;
+  $('profileFile').textContent = problem || 'Add your own manufacturer in ' + plainPath(file);
   $('fabSetup').showModal();
 };
 $('profileCancel').onclick = () => $('fabSetup').close();
@@ -1494,6 +1552,16 @@ function shoveLine(path) {
   const route = routeData(path);
   stageBoard({autoroute: {shove: {route}, passes: 8}}, 'Shoving copper and running KiCad checks...');
 }
+// Put the selected part on the other side of the board, turned over left to right.
+$('flip').onclick = () => {
+  const p = chosen;
+  if (!active(p)) return;
+  if (pendingCount()) return say('Save or discard your edits before flipping a part.');
+  stageBoard(
+    { moves: [{ revision: model.revision, id: p.id, x_nm: nm(p.x), y_nm: nm(p.y), turns: 0, flip: true, tracks: 'keep' }] },
+    'Flipping ' + p.ref + ' and running KiCad checks...',
+  );
+};
 // Check the draft, or the saved board when nothing is pending.
 async function checkDesign() {
   preview = null;
@@ -1512,9 +1580,9 @@ function report(moves) {
     : v.autoroute && v.unrouted
       ? 'Save blocked. ' + v.unrouted + ' connections remain unrouted.'
     : v.allowed
-      ? 'No new errors. Ready to save.'
+      ? 'No new errors. Ready to save.' + (v.routing ? ' ' + v.unrouted + ' connections are ' + v.routing + ' yet.' : '')
       : 'Save blocked. ' +
-        (v.new_or_uncertain.length + (v.erc?.new_or_uncertain.length || 0)) +
+        (v.new_or_uncertain.length + (v.erc?.new_or_uncertain.length || 0) + (v.blocking_findings?.length || 0)) +
         ' new or changed errors.');
   $('result').className = (moves.length ? v.allowed : !v.baseline_errors) ? 'good' : 'bad';
   $('result').textContent = message;
@@ -1522,9 +1590,30 @@ function report(moves) {
   switchTab('issues');
 }
 $('fabClose').onclick = () => $('fabReceipt').close();
-$('manufacture').onclick = () =>
+let fabAccept = [];
+$('manufacture').onclick = () => {
+  fabAccept = [];
+  $('fabIssues').replaceChildren();
+  $('fabCreate').textContent = 'Create files';
+  $('fabExport').showModal();
+};
+$('fabCancel').onclick = () => $('fabExport').close();
+$('fabCreate').onclick = () => {
+  const outputs = [...$('fabExport').querySelectorAll('input:checked')].map((i) => i.value);
+  $('fabExport').close();
   task('Checking the saved project and generating manufacturing files…', async () => {
-    const result = await api('manufacture', { revision: model.revision });
+    const result = await api('manufacture', { revision: model.revision, accept: fabAccept, outputs });
+    if (result.needs_acceptance) {
+      // Findings that are a matter of judgement: the user decides.
+      fabAccept = [...fabAccept, ...result.needs_acceptance];
+      $('fabIssues').replaceChildren(
+        el('p', 'The board passes the electrical checks. Please look at these points first:'),
+        ...result.issues.map((i) => el('p', issueText(i), 'issue')),
+      );
+      $('fabCreate').textContent = 'Accept and create files';
+      $('fabExport').showModal();
+      return;
+    }
     preview = { validation: result.validation };
     switchTab('issues');
     const v = result.validation;
@@ -1542,6 +1631,7 @@ $('manufacture').onclick = () =>
     // Automated runs (navigator.webdriver) skip the native dialog, which would block the session.
     if (!navigator.webdriver) await saveFab().catch((e) => log('Save a copy: ' + e.message, 'bad'));
   });
+};
 // Ask where to keep a copy of the ZIP; the original stays beside the project with its receipts.
 async function saveFab() {
   const zip = $('fabSave').dataset.zip;

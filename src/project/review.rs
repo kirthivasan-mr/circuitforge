@@ -125,6 +125,15 @@ impl Project {
     pub(super) fn loads(&self) -> board::Loads {
         self.review_state().loads
     }
+    /// Add loads and return all that are known for this project.
+    pub(super) fn state_loads(&self, text: &str, new: &board::Loads) -> Result<board::Loads> {
+        let mut state = self.review_state();
+        if !new.is_empty() || new.temp_rise_c.is_some() {
+            state.loads.merge(text, new)?;
+            self.save_review(&state)?;
+        }
+        Ok(state.loads)
+    }
     pub fn reviewed(&self, revision: &str) -> bool {
         self.review_state().rounds.iter().any(|r| r == revision)
     }

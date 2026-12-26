@@ -1,5 +1,6 @@
 """Exercise the checked-export gate and inspect a real LED manufacturing ZIP."""
 
+import lab  # noqa: F401
 import csv
 import hashlib
 import io
@@ -66,13 +67,30 @@ if __name__ == "__main__":
     root = Path(tempfile.mkdtemp(dir=".lab")).resolve()
     print("Test root", root, flush=True)
     verify(Path(sys.argv[2]))
-    fake = shutil.copytree("samples/Probe", root / "Probe.cf-export-0000000000000000")
-    assert (
-        "receipt"
-        in call(fake, "manufacture", 2, revision=call(fake, "inspect")["revision"])[
-            "error"
-        ]
-    )
+    # Without a schematic there is no BOM and no parity check.
+    bare = shutil.copytree("samples/Probe", root / "Bare") / "Probe.kicad_pcb"
+    revision = call(bare, "inspect")["revision"]
+    error = call(bare, "manufacture", 2, revision=revision)["error"]
+    assert "matching schematic" in error, error
+    # A board that was never saved here is checked in full. Findings that are a
+    # matter of judgement are listed first and nothing is written. The LED board
+    # beside the ZIP is copied without its receipts, as if KiCad had made it.
+    archive = Path(sys.argv[2])
+    led = archive.name.split("-manufacturing-")
+    source = archive.parent / f"{led[0]}.cf-export-{led[1].split('-')[0]}"
+    fake = shutil.copytree(source, root / "Finished" / "Blank") / "Blank.kicad_pcb"
+    revision = call(fake, "inspect")["revision"]
+    asked = call(fake, "manufacture", revision=revision)
+    if "needs_acceptance" in asked:
+        assert asked["issues"] and not list(root.glob("**/*.zip")), asked
+        kinds = asked["needs_acceptance"]
+        asked = call(fake, "manufacture", revision=revision, accept=kinds, outputs=["pdf"])
+        with zipfile.ZipFile(asked["output"]) as z:
+            assert json.loads(z.read("Review.json"))["accepted_issues"], asked
+            assert len([n for n in z.namelist() if n.endswith(".pdf")]) == 2, z.namelist()
+        Path(asked["output"]).unlink()
+    else:
+        Path(asked["output"]).unlink()
     # The regular edit gate allows an existing unchanged error. The ZIP gate must refuse it.
     for label, before, after in [
         ("unrouted", "(at 20 18)", "(at 20 23)"),
@@ -80,11 +98,10 @@ if __name__ == "__main__":
     ]:
         sample = shutil.copytree("samples/Probe", root / label)
         pcb = sample / "Probe.kicad_pcb"
+        shutil.copyfile("samples/Blank/Blank.kicad_sch", sample / "Probe.kicad_sch")
         pcb.write_text(pcb.read_text().replace(before, after))
         item = call(pcb, "inspect", query="footprints", filter="TP3")
-        assert (
-            "checked" in call(pcb, "manufacture", 2, revision=item["revision"])["error"]
-        )
+        assert "DRC errors" in call(pcb, "manufacture", 2, revision=item["revision"])["error"]
         preview = call(
             pcb,
             "preview",
@@ -107,8 +124,8 @@ if __name__ == "__main__":
             "DRC errors"
             in call(out, "manufacture", 2, revision=preview["digest"])["error"]
         )
-        assert "digest" in call(out, "manufacture", 2, revision="wrong")["error"]
+        assert "stale revision" in call(out, "manufacture", 2, revision="wrong")["error"]
         assert not list(root.glob("*.zip"))
     print(
-        "PASS manufacturing ZIP, unchecked source, stale revision and existing error gates"
+        "PASS manufacturing ZIP, KiCad source, accepted findings, stale revision and existing error gates"
     )

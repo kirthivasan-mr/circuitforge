@@ -1,5 +1,6 @@
 """Upgrade a disposable legacy design and check the saved files using KiCad 10."""
 
+import lab  # noqa: F401
 import json, os, shutil, subprocess, sys, tempfile, urllib.request
 from pathlib import Path
 

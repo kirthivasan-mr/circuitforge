@@ -1,5 +1,6 @@
 """Live release test. Run from project root with KiCad 10.0.8 installed."""
 
+import lab  # noqa: F401
 from pathlib import Path
 import subprocess
 import json
@@ -69,9 +70,12 @@ try:
     ]:
         assert "error" in call(name, **args)
     data = call("inspect", query="footprints", filter="TP1")
+    # Tracks follow a moved part, so nothing comes loose. Left behind, they block.
+    follow = call("preview", revision=data["revision"], id=data["items"][0]["id"], x_nm=20000000, y_nm=23000000)
+    assert follow["validation"]["allowed"] and follow["validation"]["unrouted"] == 0, follow
     (fp,) = data["items"]
     test = call(
-        "preview", revision=data["revision"], id=fp["id"], x_nm=20000000, y_nm=23000000
+        "preview", revision=data["revision"], id=fp["id"], x_nm=20000000, y_nm=23000000, tracks="keep"
     )
     assert not test["validation"]["allowed"]
     assert any(

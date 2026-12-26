@@ -1,4 +1,4 @@
-//! One-way initial placement on the unmodified New circuit board.
+//! One-way initial placement on an empty board.
 //! Pad assignments come from the resolved KiCad netlist and UUID-bound sheet symbols.
 use super::*;
 use std::collections::BTreeMap;
@@ -66,84 +66,205 @@ pub fn populate(
     load: impl Fn(&str) -> Result<String>,
     uid: impl Fn(&str) -> String,
 ) -> Result<String> {
-    Ok(populate_with_edges(pcb, sch, netlist, placements, load, uid)?.0)
+    let sheets = [Sheet {
+        path: String::new(),
+        text: sch.into(),
+    }];
+    Ok(populate_design(
+        pcb,
+        &sheets,
+        netlist,
+        placements,
+        &Default::default(),
+        load,
+        uid,
+    )?
+    .text)
 }
 
-pub fn populate_with_edges(
-    pcb: &str,
-    sch: &str,
-    netlist: &str,
-    placements: &[Placement],
-    load: impl Fn(&str) -> Result<String>,
-    uid: impl Fn(&str) -> String,
-) -> Result<(String, Vec<Value>)> {
+/// A schematic sheet and its place in the hierarchy: "" for the root sheet,
+/// "/<sheet uuid>" for a child of it.
+pub struct Sheet {
+    pub path: String,
+    pub text: String,
+}
+#[derive(Default)]
+pub struct Options {
+    /// Width and height of the working area on the blank template.
+    pub area: Option<[i64; 2]>,
+    /// Move overlapping parts apart instead of refusing them.
+    pub spread: bool,
+}
+pub struct Populated {
+    pub text: String,
+    pub edges: Vec<Value>,
+    /// The poses `spread` chose.
+    pub placements: Option<Vec<Placement>>,
+}
+/// Whether this is the untouched CircuitForge template, whose outline is only a
+/// working area that is fitted to the parts afterwards.
+pub fn is_template(pcb: &str) -> Result<bool> {
     let parsed = root(pcb)?;
     let mut normalized = pcb.to_string();
     if let Some(title) = parsed.all("title_block").next() {
-        let rect = parsed.all("gr_rect").next().context("template rectangle")?;
+        let Some(rect) = parsed.all("gr_rect").next() else {
+            return Ok(false);
+        };
         let id = rect.field("uuid");
-        ensure!(
-            id.len() == 36 && id.bytes().all(|x| x == b'-' || x.is_ascii_hexdigit()),
-            "invalid outline UUID"
-        );
-        let start = pcb[..title.r.start]
-            .strip_suffix(' ')
-            .context("unexpected template title")?
-            .len();
+        if id.len() != 36 || !id.bytes().all(|x| x == b'-' || x.is_ascii_hexdigit()) {
+            return Ok(false);
+        }
+        let Some(start) = pcb[..title.r.start].strip_suffix(' ').map(str::len) else {
+            return Ok(false);
+        };
         normalized.replace_range(start..title.r.end, "");
         normalized = normalized.replace(id, "ab215da6-12ed-415b-b301-92e73bf37091");
     }
+    Ok([
+        include_str!("../../../samples/Blank/Blank.kicad_pcb"),
+        include_str!("legacy_blank.kicad_pcb"),
+    ]
+    .iter()
+    .any(|t| normalized.trim().replace('\r', "") == t.trim().replace('\r', "")))
+}
+/// The area inside a board's own outline.
+fn outline_area(b: &Node) -> Result<placement::Limits> {
+    let mut points = vec![];
+    for g in b.kids.iter().filter(|g| g.field("layer") == "Edge.Cuts") {
+        let get = |key: &str| pos(g.all(key).next().context("outline point")?);
+        match g.tag() {
+            "gr_rect" | "gr_line" => points.extend([get("start")?, get("end")?]),
+            "gr_arc" => {
+                arc_points(g, &mut points)?;
+            }
+            "gr_circle" => {
+                let (c, e) = (get("center")?, get("end")?);
+                let r = ((c[0] - e[0]) as f64).hypot((c[1] - e[1]) as f64).round() as i64;
+                points.extend([c.map(|v| v - r), c.map(|v| v + r)]);
+            }
+            "gr_poly" => {
+                for p in g.all("pts").flat_map(|p| p.all("xy")) {
+                    points.push(pos(p)?);
+                }
+            }
+            _ => (),
+        }
+    }
     ensure!(
-        [
-            include_str!("../../../samples/Blank/Blank.kicad_pcb"),
-            include_str!("legacy_blank.kicad_pcb")
-        ]
-        .iter()
-        .any(|t| normalized.trim().replace('\r', "") == t.trim().replace('\r', "")),
-        "requires the original empty CircuitForge template board"
+        !points.is_empty(),
+        "this board has no outline. Draw one on Edge.Cuts first, or start from a new CircuitForge project"
     );
-    let mut netlist = resolved(netlist)?;
-    let src = root(sch)?;
-    let library = schematic::library()?;
+    let area = [0, 1].map(|i| {
+        let axis = points.iter().map(|p| p[i]);
+        [axis.clone().min().unwrap(), axis.max().unwrap()]
+    });
     ensure!(
-        netlist.sheets.len() == 1
-            && netlist.components.len()
-                == src
-                    .all("symbol")
-                    .filter(|s| s.field("on_board") != "no")
-                    .count()
-            && (1..=40).contains(&netlist.components.len()),
-        "starter layout requires 1–40 symbols on a single sheet"
+        area.iter().all(|[lo, hi]| hi - lo >= 2_000_000),
+        "the board outline is too small"
+    );
+    Ok(area)
+}
+
+pub fn populate_design(
+    pcb: &str,
+    sheets: &[Sheet],
+    netlist: &str,
+    placements: &[Placement],
+    options: &Options,
+    load: impl Fn(&str) -> Result<String>,
+    uid: impl Fn(&str) -> String,
+) -> Result<Populated> {
+    let parsed = root(pcb)?;
+    let template = is_template(pcb)?;
+    if !template {
+        ensure!(
+            parsed.tag() == "kicad_pcb"
+                && matches!(parsed.field("version"), "20241229" | "20260206"),
+            "a starter layout needs a KiCad 9 or 10 board. Upgrade this one in KiCad first"
+        );
+        let used = parsed
+            .kids
+            .iter()
+            .filter(|n| matches!(n.tag(), "footprint" | "segment" | "arc" | "via" | "zone"))
+            .count();
+        ensure!(
+            used == 0,
+            "a starter layout needs an empty board. This one already has {used} footprints, tracks, vias or zones. Use sync_pcb to add schematic changes to it"
+        );
+    }
+    let limits = match options.area {
+        _ if !template => outline_area(&parsed)?,
+        Some(size) => {
+            ensure!(
+                size.iter().all(|v| (2_000_000..=500_000_000).contains(v)),
+                "board width and height must be 2 to 500 mm"
+            );
+            [0, 1].map(|i| [placement::LIMITS[i][0], placement::LIMITS[i][0] + size[i]])
+        }
+        None => placement::LIMITS,
+    };
+    let source = netlist;
+    let mut netlist = resolved(source)?;
+    let roots = sheets
+        .iter()
+        .map(|s| root(&s.text))
+        .collect::<Result<Vec<_>>>()?;
+    let library = schematic::library()?;
+    const MOST: usize = 200;
+    let placed: usize = netlist.components.iter().map(|c| c.ids.len()).sum();
+    let drawn: usize = roots
+        .iter()
+        .flat_map(|r| r.all("symbol"))
+        .filter(|s| s.field("on_board") != "no" && !schematic::is_power(s))
+        .count();
+    ensure!(
+        netlist.sheets.len() == sheets.len(),
+        "a sheet that is used more than once cannot be laid out here. Use KiCad for repeated sheets"
+    );
+    ensure!(
+        (1..=MOST).contains(&netlist.components.len()),
+        "starter layout requires 1 to {MOST} symbols, found {}",
+        netlist.components.len()
+    );
+    ensure!(
+        placed == drawn,
+        "{drawn} symbols are drawn but KiCad's netlist has {placed}. Check for duplicate or missing references"
     );
     netlist.signals.sort_by(|a, b| a.name.cmp(&b.name));
     // A single-pin net is allowed only where the sheet flags that pin no_connect.
-    let flags = src
-        .all("no_connect")
-        .map(|v| pos(v.all("at").next().context("missing no_connect position")?))
-        .collect::<Result<std::collections::HashSet<_>>>()?;
-    let sheet = if flags.is_empty() {
-        Value::Null
-    } else {
-        schematic::scene(sch)?
-    };
-    let pin_at = |reference: &str, number: &str| -> Option<[i64; 2]> {
-        let sym = sheet["symbols"]
-            .as_array()?
-            .iter()
-            .find(|s| s["ref"] == reference)?;
-        let pin = sym["pins"]
-            .as_array()?
-            .iter()
-            .find(|p| p["number"] == number)?;
-        serde_json::from_value(pin["xy_nm"].clone()).ok()
-    };
+    let mut flagged_pins = std::collections::HashSet::new();
+    for (node, sheet) in roots.iter().zip(sheets) {
+        let flags = node
+            .all("no_connect")
+            .map(|v| pos(v.all("at").next().context("missing no_connect position")?))
+            .collect::<Result<std::collections::HashSet<_>>>()?;
+        if flags.is_empty() {
+            continue;
+        }
+        let scene = schematic::scene(&sheet.text)?;
+        for s in scene["symbols"].as_array().into_iter().flatten() {
+            for p in s["pins"].as_array().into_iter().flatten() {
+                let at: [i64; 2] = serde_json::from_value(p["xy_nm"].clone())?;
+                if flags.contains(&at)
+                    && let (Some(r), Some(n)) = (s["ref"].as_str(), p["number"].as_str())
+                {
+                    flagged_pins.insert(format!("{r}.{n}"));
+                }
+            }
+        }
+    }
+    let first_code = parsed
+        .all("net")
+        .filter_map(|n| n.arg(1).parse::<usize>().ok())
+        .max()
+        .unwrap_or(0)
+        + 1;
     let mut nets = BTreeMap::new();
     let mut extra = String::new();
     let mut unconnected = vec![];
     for (i, net) in netlist.signals.iter().enumerate() {
         let flagged = net.pins.len() == 1
-            && pin_at(&net.pins[0].reference, &net.pins[0].number)
-                .is_some_and(|p| flags.contains(&p));
+            && flagged_pins.contains(&format!("{}.{}", net.pins[0].reference, net.pins[0].number));
         if net.name.is_empty() || (net.pins.len() < 2 && !flagged) {
             ensure!(!net.pins.is_empty(), "empty net without pins");
             unconnected.extend(
@@ -156,7 +277,7 @@ pub fn populate_with_edges(
         let entry = if parsed.named_nets() {
             format!("(net {name})")
         } else {
-            let entry = format!("(net {} {name})", i + 1);
+            let entry = format!("(net {} {name})", i + first_code);
             extra.push_str(&entry);
             entry
         };
@@ -176,23 +297,38 @@ pub fn populate_with_edges(
     netlist
         .components
         .sort_by(|a, b| a.reference.cmp(&b.reference));
-    let overrides = placement::overrides(&netlist, placements)?;
-    let mut plan = placement::Plan::default();
+    let overrides = placement::overrides(&netlist, placements, &limits)?;
+    let mut plan = placement::Plan::new(limits);
     for index in placement::order(&netlist)? {
         let c = &netlist.components[index];
-        ensure!(c.ids.len() == 1, "expected a single symbol");
-        let id = &c.ids[0];
-        let mut found = src.all("symbol").filter(|s| s.field("uuid") == id.as_str());
-        let sym = found.next().context("unresolved symbol")?;
-        ensure!(
-            found.next().is_none()
-                && id.len() == 36
-                && id.bytes().all(|x| x == b'-' || x.is_ascii_hexdigit())
-                && sym
-                    .all("property")
-                    .any(|p| p.arg(1) == "Reference" && p.arg(2) == c.reference),
-            "ambiguous symbol identity"
-        );
+        // One symbol, or every unit of a multi-unit part, on any sheet.
+        let mut units = vec![];
+        for id in &c.ids {
+            let mut found = roots.iter().zip(sheets).flat_map(|(r, s)| {
+                r.all("symbol")
+                    .filter(|n| n.field("uuid") == id.as_str())
+                    .map(move |n| (r, s, n))
+            });
+            let unit = found
+                .next()
+                .with_context(|| format!("unresolved symbol of {}", c.reference))?;
+            ensure!(
+                found.next().is_none()
+                    && id.len() == 36
+                    && id.bytes().all(|x| x == b'-' || x.is_ascii_hexdigit())
+                    && (!unit.1.path.is_empty()
+                        || unit
+                            .2
+                            .all("property")
+                            .any(|p| p.arg(1) == "Reference" && p.arg(2) == c.reference)),
+                "ambiguous symbol identity of {}",
+                c.reference
+            );
+            units.push(unit);
+        }
+        units.sort_by_key(|(_, _, n)| n.field("unit").parse::<usize>().unwrap_or(1));
+        let &(src, sheet, sym) = units.first().context("component without a symbol")?;
+        let id = sym.field("uuid");
         let lib = sym.field("lib_id");
         ensure!(lib == c.library, "mismatched library identity");
         let mut cached = src
@@ -203,7 +339,7 @@ pub fn populate_with_edges(
         ensure!(cached.next().is_none(), "duplicate symbol definition");
         let detail = schematic::definition(embedded);
         let def = if lib.starts_with("CircuitForge:") {
-            schematic::check_cache(&src, lib)?;
+            schematic::check_cache(src, lib)?;
             library
                 .iter()
                 .find(|d| d["lib"] == lib)
@@ -232,9 +368,15 @@ pub fn populate_with_edges(
             let number = pin["number"].as_str().context("missing pin number")?;
             let entry = nets
                 .remove(&(c.reference.clone(), number.to_owned()))
-                .context("unresolved mapped pin")?;
-            let alternate = sym
-                .all("pin")
+                .with_context(|| {
+                    format!(
+                        "pin {number} of {} is not on the schematic. Place every unit of this part",
+                        c.reference
+                    )
+                })?;
+            let alternate = units
+                .iter()
+                .flat_map(|(_, _, n)| n.all("pin"))
                 .find(|p| p.arg(1) == number)
                 .map(|p| p.field("alternate"))
                 .unwrap_or("");
@@ -279,9 +421,10 @@ pub fn populate_with_edges(
         }
         patches.push((fp.kids[1].r.clone(), serde_json::to_string(name)?));
         let mut pose = format!(
-            r#" (uuid "{}") (at {} {rotation}) (path "/{id}")"#,
+            r#" (uuid "{}") (at {} {rotation}) (path "{}/{id}")"#,
             uid(id),
-            edit::point(xy)?
+            edit::point(xy)?,
+            sheet.path
         );
         for (key, v) in &c.properties {
             let text = serde_json::to_string(v)?;
@@ -359,10 +502,37 @@ pub fn populate_with_edges(
         }
         extra.push_str(&edit::apply(&file, patches)?);
     }
+    if options.spread {
+        let poses = plan.spread()?;
+        let again = Options {
+            area: options.area,
+            spread: false,
+        };
+        let sorted: Vec<Sheet> = sheets
+            .iter()
+            .map(|s| Sheet {
+                path: s.path.clone(),
+                text: s.text.clone(),
+            })
+            .collect();
+        let mut out = populate_design(pcb, &sorted, source, &poses, &again, load, uid)?;
+        out.placements = Some(poses);
+        return Ok(out);
+    }
+    plan.finish()?;
     ensure!(nets.is_empty(), "unmapped netlist pins");
     // The exact Blank template omits back mask and paste. KiCad silently
     // skips disabled layers even when explicitly requested for plotting.
     let blank = root(pcb)?;
+    let end = blank.r.end - 1;
+    if !template {
+        // Someone's own board keeps its layers and outline.
+        return Ok(Populated {
+            text: edit::apply(pcb, vec![(end..end, extra)])?,
+            edges: plan.edges,
+            placements: None,
+        });
+    }
     let layers = blank.all("layers").next().context("template layers")?;
     let standard = r#"(layers (0 "F.Cu" signal) (2 "B.Cu" signal)
       (13 "F.Paste" user) (15 "B.Paste" user)
@@ -370,10 +540,13 @@ pub fn populate_with_edges(
       (1 "F.Mask" user) (3 "B.Mask" user) (25 "Edge.Cuts" user)
       (31 "F.CrtYd" user "F.Courtyard") (29 "B.CrtYd" user "B.Courtyard")
       (35 "F.Fab" user) (33 "B.Fab" user))"#;
-    let end = blank.r.end - 1;
     let text = edit::apply(
         pcb,
         vec![(layers.r.clone(), standard.into()), (end..end, extra)],
     )?;
-    Ok((text, plan.edges))
+    Ok(Populated {
+        text,
+        edges: plan.edges,
+        placements: None,
+    })
 }

@@ -10,6 +10,9 @@ pub struct Via {
     pub point: usize,
     pub size_nm: i64,
     pub drill_nm: i64,
+    /// Copper layer the track goes on to. Without it F.Cu and B.Cu alternate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -24,6 +27,19 @@ pub struct Route {
 }
 
 impl Route {
+    /// The layers this track uses, starting with its own and one more per via.
+    pub fn layers(&self) -> Vec<&str> {
+        let mut out = vec![self.layer.as_str()];
+        for via in &self.vias {
+            let from = out[out.len() - 1];
+            out.push(match &via.to {
+                Some(to) => to,
+                None if from == "F.Cu" => "B.Cu",
+                None => "F.Cu",
+            });
+        }
+        out
+    }
     // Called after edit_pcb has checked point coordinates and via indices.
     pub fn feedback(&self, route: usize) -> Vec<Value> {
         let mut warnings = Vec::new();
@@ -100,10 +116,7 @@ pub fn edit_pcb(
     mut uuid: impl FnMut() -> Result<String>,
 ) -> Result<String> {
     let n = root(s)?;
-    ensure!(
-        n.tag() == "kicad_pcb" && matches!(n.field("version"), "20241229" | "20260206"),
-        "unsupported board version"
-    );
+    editable(&n)?;
     let mut patches = vec![];
     for &(id, xy, turns) in poses {
         let mut found = n.all("footprint").filter(|f| f.field("uuid") == id);
@@ -135,20 +148,59 @@ pub fn edit_pcb(
                 ));
             }
         }
+        // Keepouts and dimensions of a footprint are stored in board coordinates.
+        let place = |p: [i64; 2]| -> [i64; 2] {
+            let [x, y] = [p[0] - old[0], p[1] - old[1]];
+            let [x, y] = match turns {
+                0 => [x, y],
+                1 => [y, -x],
+                2 => [-x, -y],
+                _ => [-y, x],
+            };
+            [xy[0] + x, xy[1] + y]
+        };
+        for item in f
+            .kids
+            .iter()
+            .filter(|x| matches!(x.tag(), "zone" | "dimension"))
+        {
+            for p in item
+                .all("polygon")
+                .chain(item.all("filled_polygon"))
+                .chain([item])
+                .flat_map(|n| n.all("pts"))
+                .flat_map(|n| &n.kids[1..])
+            {
+                ensure!(p.tag() == "xy", "curved keepout in a moved footprint");
+                patches.push((p.kids[1].r.start..p.kids[2].r.end, point(place(pos(p)?))?));
+            }
+            for text in item.all("gr_text") {
+                let at = text.all("at").next().context("dimension text")?;
+                let [x, y] = place(pos(at)?);
+                patches.push((at.kids[1].r.start..at.kids[2].r.end, point([x, y])?));
+                if turns != 0 {
+                    angle(at, turns, &mut patches)?;
+                }
+            }
+            if turns % 2 == 1
+                && let Some(o) = item.all("orientation").next()
+            {
+                let next = if o.arg(1) == "0" { "1" } else { "0" };
+                patches.push((o.kids[1].r.clone(), next.into()));
+            }
+        }
         if turns != 0 {
-            ensure!(
-                !f.kids
-                    .iter()
-                    .any(|x| matches!(x.tag(), "zone" | "fp_text_box" | "group" | "dimension")),
-                "unsupported footprint rotation geometry"
-            );
             angle(at, turns, &mut patches)?;
             for item in f
                 .kids
                 .iter()
                 .filter(|x| matches!(x.tag(), "pad" | "property" | "fp_text"))
             {
-                let at = item.all("at").next().context("missing local pose")?;
+                // Some properties are plain data without a place.
+                let Some(at) = item.all("at").next() else {
+                    ensure!(item.tag() != "pad", "missing pad position");
+                    continue;
+                };
                 pos(at)?;
                 angle(at, turns, &mut patches)?;
             }
@@ -159,6 +211,12 @@ pub fn edit_pcb(
         n.all("layers")
             .any(|l| l.kids.iter().any(|a| a.arg(1) == name))
     };
+    let copper_layers: Vec<_> = n
+        .all("layers")
+        .flat_map(|l| &l.kids)
+        .map(|a| a.arg(1))
+        .filter(|l| l.ends_with(".Cu"))
+        .collect();
     let mut via_sites = std::collections::BTreeSet::new();
     for r in routes {
         ensure!(
@@ -166,10 +224,10 @@ pub fn edit_pcb(
             "invalid trace size"
         );
         ensure!(
-            super::router::LAYERS.contains(&r.layer.as_str())
-                && has_layer(&r.layer)
-                && (r.vias.is_empty() || matches!(r.layer.as_str(), "F.Cu" | "B.Cu")),
-            "unsupported trace layer"
+            super::router::LAYERS.contains(&r.layer.as_str()) && has_layer(&r.layer),
+            "unsupported trace layer {}. This board has {}",
+            r.layer,
+            copper_layers.join(", ")
         );
         let code = n.net_token(&r.net, "trace")?;
         let mut last = 0;
@@ -189,13 +247,21 @@ pub fn edit_pcb(
             last = via.point;
         }
         let mut vias = r.vias.iter().peekable();
-        let mut layer = r.layer.as_str();
+        let on = r.layers();
+        let mut leg = 0;
+        for pair in on.windows(2) {
+            ensure!(pair[0] != pair[1], "a via must change the copper layer");
+            ensure!(
+                super::router::LAYERS.contains(&pair[1]) && has_layer(pair[1]),
+                "missing destination copper layer {}",
+                pair[1]
+            );
+        }
         for (i, pair) in r.points.windows(2).enumerate() {
             ensure!(pair[0] != pair[1], "zero length trace");
-            extra.push_str(&format!("\n (segment (start {}) (end {}) (width {:.6}) (layer \"{}\") (net {}) (uuid \"{}\"))",point(pair[0])?,point(pair[1])?,r.width_nm as f64/1e6,layer,code,uuid()?));
+            extra.push_str(&format!("\n (segment (start {}) (end {}) (width {:.6}) (layer \"{}\") (net {}) (uuid \"{}\"))",point(pair[0])?,point(pair[1])?,r.width_nm as f64/1e6,on[leg],code,uuid()?));
             if let Some(via) = vias.next_if(|v| v.point == i + 1) {
-                layer = if layer == "F.Cu" { "B.Cu" } else { "F.Cu" };
-                ensure!(has_layer(layer), "missing destination copper layer");
+                leg += 1;
                 extra.push_str(&format!(
                     r#"
  (via (at {}) (size {:.6}) (drill {:.6}) (layers "F.Cu" "B.Cu") (net {}) (uuid "{}"))"#,

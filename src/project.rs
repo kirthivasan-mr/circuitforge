@@ -4,11 +4,14 @@ pub(crate) mod archive;
 mod autoroute;
 mod catalog;
 mod feed;
-pub use feed::summarize;
+mod kicad;
+pub use feed::{reasons, summarize};
+pub use kicad::{begin, cancel, cli, progress};
+use kicad::{check_board, kicad, newer_kicad, run_kicad, supported};
 mod live;
 mod manufacturing;
 mod model3d;
-mod quality;
+pub mod quality;
 mod review;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,6 +33,19 @@ pub struct Move {
     pub y_nm: i64,
     #[serde(default)]
     pub turns: u8,
+    /// Put the part on the other side of the board.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip: bool,
+    #[serde(default)]
+    pub tracks: Tracks,
+}
+/// What happens to the tracks and vias on a moved part.
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Tracks {
+    #[default]
+    Follow,
+    Keep,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -37,7 +53,7 @@ pub struct Draft {
     #[serde(default)]
     pub board: Option<board::BoardSize>,
     #[serde(default)]
-    pub fab_profile: Option<quality::Profile>,
+    pub fab_profile: Option<String>,
     #[serde(default)]
     pub autoroute: Option<autoroute::Options>,
     #[serde(default)]
@@ -54,6 +70,9 @@ pub struct Draft {
     pub sheets: Vec<board::schematic::SheetEdit>,
     #[serde(default)]
     pub zones: Vec<board::Zone>,
+    /// Set by `amend`: the placements may differ from the earlier layout.
+    #[serde(skip)]
+    pub layout_again: bool,
 }
 fn uuid() -> Result<String> {
     let mut bytes = [0; 16];
@@ -82,7 +101,56 @@ fn ignored(name: &str) -> bool {
         || name == ".circuitforge"
         || name.ends_with("-backups")
 }
+/// Files a design is made of. They are part of a project whatever their size.
+fn design(name: &str) -> bool {
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    ext.starts_with("kicad_")
+        || matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "pretty"
+                | "3dshapes"
+                | "step"
+                | "stp"
+                | "stpz"
+                | "wrl"
+                | "wrz"
+                | "lib"
+                | "dcm"
+                | "ttf"
+                | "otf"
+        )
+        || matches!(name, "sym-lib-table" | "fp-lib-table")
+}
+/// Other files above this size are left out of revisions, checks and copies.
+const UNRELATED: u64 = 8 << 20;
+/// Digests of files that have not changed since they were last read.
+fn known_digest(path: &Path, meta: &fs::Metadata, new: Option<String>) -> Option<String> {
+    type Known = std::collections::HashMap<PathBuf, (u64, std::time::SystemTime, String)>;
+    static KNOWN: std::sync::Mutex<Option<Known>> = std::sync::Mutex::new(None);
+    let changed = meta.modified().ok()?;
+    // Small files are read quickly. A file written just now can change again
+    // without a new time stamp.
+    if meta.len() < 64 << 10 || changed.elapsed().ok()? < Duration::from_secs(3) {
+        return None;
+    }
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let known = known.get_or_insert_with(Known::new);
+    if let Some(digest) = new {
+        if known.len() > 4096 {
+            known.clear();
+        }
+        known.insert(path.to_owned(), (meta.len(), changed, digest));
+        return None;
+    }
+    let (len, time, digest) = known.get(path)?;
+    (*len == meta.len() && *time == changed).then(|| digest.clone())
+}
 fn tree(p: &Path, to: Option<&Path>) -> Result<String> {
+    walk(p, to, &mut vec![])
+}
+/// Digest of a project folder, copied to `to` when given. `skipped` lists links
+/// and large unrelated files, which are never followed, read or copied.
+fn walk(p: &Path, to: Option<&Path>, skipped: &mut Vec<Value>) -> Result<String> {
     let mut entries = fs::read_dir(p)?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(|e| e.file_name());
     let mut manifest = vec![];
@@ -92,17 +160,29 @@ fn tree(p: &Path, to: Option<&Path>) -> Result<String> {
             .file_name()
             .into_string()
             .map_err(|_| anyhow::anyhow!("invalid filename"))?;
+        if ignored(&name) {
+            continue;
+        }
         let kind = e.file_type()?;
-        ensure!(kind.is_file() || kind.is_dir(), "links unsupported");
+        if !(kind.is_file() || kind.is_dir()) {
+            ensure!(
+                !design(&name),
+                "{name} is a link. Keep design files and libraries in the project folder itself"
+            );
+            skipped.push(json!({"name":name,"why":"link to another folder"}));
+            continue;
+        }
+        let meta = e.metadata()?;
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
             ensure!(
-                e.metadata()?.file_attributes() & 1024 == 0,
-                "reparse point unsupported"
+                meta.file_attributes() & 1024 == 0,
+                "reparse point unsupported: {name}"
             );
         }
-        if ignored(&name) {
+        if kind.is_file() && meta.len() > UNRELATED && !design(&name) {
+            skipped.push(json!({"name":name,"why":"large file that is not part of the design"}));
             continue;
         }
         let dest = to.map(|t| t.join(&name));
@@ -110,39 +190,21 @@ fn tree(p: &Path, to: Option<&Path>) -> Result<String> {
             if let Some(d) = &dest {
                 fs::create_dir(d)?;
             }
-            tree(&path, dest.as_deref())?
-        } else {
+            walk(&path, dest.as_deref(), skipped)?
+        } else if let Some(d) = dest {
             let bytes = fs::read(&path)?;
-            if let Some(d) = dest {
-                fs::File::create_new(d)?.write_all(&bytes)?;
-            }
+            fs::File::create_new(d)?.write_all(&bytes)?;
             hash(bytes)
+        } else if let Some(digest) = known_digest(&path, &meta, None) {
+            digest
+        } else {
+            let digest = hash(fs::read(&path)?);
+            known_digest(&path, &meta, Some(digest.clone()));
+            digest
         };
         manifest.push((name, kind.is_dir(), digest));
     }
     Ok(hash(serde_json::to_vec(&manifest)?))
-}
-pub(crate) fn cli() -> PathBuf {
-    if let Some(c) = std::env::var_os("CIRCUITFORGE_KICAD") {
-        return c.into();
-    }
-    if cfg!(windows) {
-        for var in ["LOCALAPPDATA", "ProgramFiles"] {
-            if let Some(dir) = std::env::var_os(var) {
-                let p = PathBuf::from(dir)
-                    .join(if var == "LOCALAPPDATA" {
-                        "Programs/KiCad"
-                    } else {
-                        "KiCad"
-                    })
-                    .join("10.0/bin/kicad-cli.exe");
-                if p.is_file() {
-                    return p;
-                }
-            }
-        }
-    }
-    "kicad-cli".into()
 }
 fn footprint(id: &str) -> Result<String> {
     let (group, name) = id.split_once(':').context("invalid package ID")?;
@@ -177,68 +239,57 @@ fn footprint(id: &str) -> Result<String> {
         })?;
     fs::read_to_string(path).context("cannot read KiCad footprint")
 }
-fn kicad(input: &Path, out: &Path, args: &[&str]) -> Result<()> {
-    run_kicad(input, Some(out), args, None)
+/// Every sheet the root sheet uses, with its place in the hierarchy. Only files
+/// inside the project folder are read.
+fn sheets(root: &Path) -> Result<Vec<board::Sheet>> {
+    let folder = root.parent().context("project folder")?;
+    let mut found = vec![];
+    let mut queue = vec![(String::new(), root.to_owned())];
+    while let Some((path, file)) = queue.pop() {
+        ensure!(found.len() < 64, "too many schematic sheets");
+        let text = fs::read_to_string(&file)
+            .with_context(|| format!("cannot read sheet {}", file.display()))?;
+        for note in board::schematic::scene(&text)?["annotations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|n| n["kind"] == "sheet")
+        {
+            let name = Path::new(note["file"].as_str().context("sheet file")?);
+            ensure!(
+                name.components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))),
+                "sheet {} is outside the project folder",
+                name.display()
+            );
+            let id = note["id"].as_str().context("sheet id")?;
+            queue.push((format!("{path}/{id}"), folder.join(name)));
+        }
+        found.push(board::Sheet { path, text });
+    }
+    Ok(found)
 }
-fn run_kicad(input: &Path, out: Option<&Path>, args: &[&str], log: Option<&Path>) -> Result<()> {
-    let mut command = Command::new(cli());
-    command.env_remove("CIRCUITFORGE_AI_KEY");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-    command.args(args);
-    if let Some(out) = out {
-        command
-            .arg("-o")
-            .arg(out.file_name().context("report name")?);
-    }
-    let (stdout, stderr) = match log {
-        Some(path) => {
-            let file = fs::File::create(path)?;
-            (file.try_clone()?.into(), file.into())
+/// Every part needs its own reference across all sheets. Only units of one
+/// part share one.
+fn unique_references(root: &Path, new: &std::collections::HashSet<&str>) -> Result<()> {
+    let mut seen = std::collections::HashMap::new();
+    for (index, sheet) in sheets(root)?.iter().enumerate() {
+        let scene = board::schematic::scene(&sheet.text)?;
+        for s in scene["symbols"].as_array().into_iter().flatten() {
+            let reference = s["ref"].as_str().unwrap_or_default().to_owned();
+            if !new.contains(reference.as_str()) {
+                continue;
+            }
+            if let Some((other, lib, unit)) = seen.insert(
+                reference.clone(),
+                (index, s["lib"].clone(), s["unit"].clone()),
+            ) {
+                ensure!(
+                    other == index || lib == s["lib"] && unit != s["unit"],
+                    "duplicate reference {reference}: another sheet of this project already uses it"
+                );
+            }
         }
-        None => (Stdio::null(), Stdio::inherit()),
-    };
-    let mut child = command
-        // KiCad may create a local KiCad/10.0 preferences tree when a
-        // profile is unavailable. Run from the scratch parent, outside both
-        // digest-protected project copies.
-        .current_dir(
-            input
-                .parent()
-                .and_then(Path::parent)
-                .context("scratch folder")?,
-        )
-        .arg(
-            Path::new(
-                input
-                    .parent()
-                    .and_then(Path::file_name)
-                    .context("board folder")?,
-            )
-            .join(input.file_name().context("board name")?),
-        )
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(stderr)
-        .spawn()
-        .context("KiCad CLI unavailable")?;
-    // Logged runs are 3D exports, which are slower and block nothing.
-    let limit = Duration::from_secs(if log.is_some() { 300 } else { 120 });
-    let t = Instant::now();
-    loop {
-        if let Some(code) = child.try_wait()? {
-            ensure!(code.success(), "KiCad check failed {code}");
-            break;
-        }
-        if t.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            anyhow::bail!("KiCad timeout")
-        }
-        std::thread::sleep(Duration::from_millis(50));
     }
     Ok(())
 }
@@ -254,53 +305,6 @@ fn layout_id(key: &str) -> String {
     )
 }
 
-fn drc(input: &Path, out: &Path) -> Result<Value> {
-    check_board(input, out, false)
-}
-fn check_board(input: &Path, out: &Path, parity: bool) -> Result<Value> {
-    let mut flags = vec![
-        "pcb",
-        "drc",
-        "--format",
-        "json",
-        "--severity-all",
-        "--refill-zones",
-        "--all-track-errors",
-    ];
-    if parity {
-        flags.push("--schematic-parity");
-    }
-    // Legacy generated boards may still have KiCad's default ignore severity.
-    // Change only a disposable copy for saved-board and manufacturing checks.
-    let mut checked = input.to_owned();
-    let scratch;
-    if board::has_layout_ids(&fs::read_to_string(input)?, layout_id)? {
-        let settings: Value =
-            serde_json::from_slice(&fs::read(input.with_extension("kicad_pro"))?)?;
-        if !quality::COURTYARDS
-            .iter()
-            .all(|k| settings["board"]["design_settings"]["rule_severities"][*k] == "error")
-        {
-            scratch = tempfile::tempdir_in(out.parent().context("report directory")?)?;
-            tree(
-                input.parent().context("board directory")?,
-                Some(scratch.path()),
-            )?;
-            checked = scratch
-                .path()
-                .join(input.file_name().context("board name")?);
-            quality::configure(&checked.with_extension("kicad_pro"), None, true)?;
-        }
-    }
-    kicad(&checked, out, &flags)?;
-    let v: Value = serde_json::from_slice(&fs::read(out)?)?;
-    ensure!(
-        matches!(v["kicad_version"].as_str(), Some("10.0.8" | "10.0.9"))
-            && v["source"].as_str() == input.file_name().and_then(|n| n.to_str()),
-        "unexpected KiCad release or report source"
-    );
-    Ok(v)
-}
 /// Validation summary of KiCad's fill: per-zone settings, region counts and
 /// area, plus advisory warnings. Outline and region geometry stay in the scene.
 fn zone_report(board_text: &str) -> Result<Value> {
@@ -410,7 +414,8 @@ impl Project {
         Ok(Self { root, name, store })
     }
     pub fn inspect(&self) -> Result<Value> {
-        let rev = tree(&self.root, None)?;
+        let mut skipped = vec![];
+        let rev = walk(&self.root, None, &mut skipped)?;
         let p = self.root.join(&self.name);
         let mut v = board::inspect(&fs::read_to_string(&p)?)?;
         let mut sheets = vec![];
@@ -424,6 +429,9 @@ impl Project {
         v["schematics"] = json!(sheets);
         v["board"] = json!(self.name);
         v["revision"] = json!(rev);
+        if !skipped.is_empty() {
+            v["skipped"] = json!(skipped);
+        }
         v["rules"] = json!({"fab_profile":self.settings()?["circuitforge_fab_profile"],"custom":fs::read_to_string(p.with_extension("kicad_dru")).ok(),"design":self.settings()?["board"]["design_settings"]["rules"],"net_settings":self.settings()?["net_settings"]});
         ensure!(tree(&self.root, None)? == rev, "source changed");
         Ok(v)
@@ -450,12 +458,23 @@ impl Project {
             )?;
             base = checked;
         }
-        let a = check_board(&base.join(&self.name), &folder.join("before.json"), parity)?;
-        let b = check_board(
-            &folder.join("candidate").join(&self.name),
-            &folder.join("after.json"),
-            parity,
-        )?;
+        // Two boards, two KiCad processes. The report of a board that was already
+        // checked, such as the last saved draft, is reused.
+        let run = |dir: &Path, report: &str| {
+            kicad::check_stored(
+                &self.store,
+                &dir.join(&self.name),
+                &folder.join(report),
+                parity,
+            )
+        };
+        let (a, b) = std::thread::scope(|s| {
+            let before = s.spawn(|| run(&base, "before.json"));
+            let after = run(&folder.join("candidate"), "after.json");
+            (before.join(), after)
+        });
+        let a = a.map_err(|_| anyhow::anyhow!("board check stopped"))??;
+        let b = b?;
         let validation = policy::compare(&a, &b)?;
         if placed {
             ensure!(
@@ -469,6 +488,15 @@ impl Project {
         }
         Ok(validation)
     }
+    /// Projects opened from the command line share the store of their parent
+    /// folder, so each one has its own lock there.
+    fn lock_name(&self) -> String {
+        if self.is_live() {
+            return "lock".into();
+        }
+        let key = hash(format!("{}\n{}", self.root.display(), self.name));
+        format!("lock-{}", &key[..24])
+    }
     fn lock(&self) -> Result<fs::File> {
         fs::create_dir_all(&self.store)?;
         ensure!(self.store.canonicalize()? == self.store, "invalid store");
@@ -477,8 +505,10 @@ impl Project {
             .truncate(false)
             .read(true)
             .write(true)
-            .open(self.store.join("lock"))?;
-        file.try_lock().context("project busy")?;
+            .open(self.store.join(self.lock_name()))?;
+        file.try_lock().context(
+            "project busy: another check or save of this project is still running. Try again when it ends",
+        )?;
         Ok(file)
     }
     /// One saved sheet with absolute pin positions. Defaults to the root sheet.
@@ -721,7 +751,7 @@ impl Project {
             let report: Value = serde_json::from_slice(&fs::read(out)?)?;
             ensure!(
                 report["$schema"] == "https://schemas.kicad.org/erc.v1.json"
-                    && matches!(report["kicad_version"].as_str(), Some("10.0.8" | "10.0.9"))
+                    && supported(&report["kicad_version"])
                     && report["source"].as_str() == file.file_name().and_then(|n| n.to_str()),
                 "unsupported ERC report"
             );
@@ -790,7 +820,12 @@ impl Project {
             tree(&self.root, Some(&base))? == revision && tree(&base, None)? == revision,
             "stale revision"
         );
-        let report = drc(&base.join(&self.name), &temp.path().join("before.json"))?;
+        let report = kicad::check_stored(
+            &self.store,
+            &base.join(&self.name),
+            &temp.path().join("before.json"),
+            false,
+        )?;
         ensure!(
             tree(&base, None)? == revision && tree(&self.root, None)? == revision,
             "project changed during validation"
@@ -813,7 +848,9 @@ impl Project {
             &model,
             zones,
         )?;
-        quality::review_loads(&text, &mut validation, &self.loads())?;
+        let loads = self.loads();
+        quality::review_loads(&text, &mut validation, &loads)?;
+        quality::review_widths(&text, &mut validation, &loads)?;
         ensure!(
             tree(&self.root, None)? == revision,
             "project changed during review"
@@ -825,7 +862,8 @@ impl Project {
         base: &Path,
         placements: &[board::Placement],
         donor: bool,
-    ) -> Result<(String, Vec<Value>)> {
+        options: &board::LayoutOptions,
+    ) -> Result<board::Populated> {
         let board_path = base.join(&self.name);
         let file = board_path.with_extension("kicad_sch");
         let out = base.parent().unwrap().join("layout.net");
@@ -834,35 +872,77 @@ impl Project {
             &out,
             &["sch", "export", "netlist", "--format", "kicadsexpr"],
         )?;
-        board::populate_with_edges(
+        let sheets = sheets(&file)?;
+        // Added parts of a large design only need room until they are placed.
+        let wide = board::LayoutOptions {
+            area: Some([500_000_000; 2]),
+            spread: false,
+        };
+        board::populate_design(
             &if donor {
                 include_str!("../core/src/board/legacy_blank.kicad_pcb").into()
             } else {
                 fs::read_to_string(board_path)?
             },
-            &fs::read_to_string(file)?,
+            &sheets,
             &fs::read_to_string(out)?,
             placements,
+            if donor
+                && sheets
+                    .iter()
+                    .map(|s| s.text.matches("(lib_id ").count())
+                    .sum::<usize>()
+                    > 40
+            {
+                &wide
+            } else {
+                options
+            },
             footprint,
             layout_id,
         )
     }
-    pub fn layout(&self, rev: &str, placements: &[board::Placement]) -> Result<Value> {
+    /// `new` adds currents to the stated loads, which size the power tracks.
+    pub fn layout(
+        &self,
+        rev: &str,
+        placements: &[board::Placement],
+        new: &board::Loads,
+        options: &board::LayoutOptions,
+    ) -> Result<Value> {
         let _guard = self.lock()?;
         let t = tempfile::tempdir_in(&self.store)?;
         let base = t.path().join("base");
         fs::create_dir(&base)?;
         ensure!(tree(&self.root, Some(&base))? == rev, "stale revision");
-        let (text, edges) = self.populate(&base, placements, false)?;
+        let blank = board::is_template(&fs::read_to_string(base.join(&self.name))?)?;
+        let board::Populated {
+            text,
+            edges,
+            placements: spread,
+        } = self.populate(&base, placements, false, options)?;
         ensure!(
             tree(&base, None)? == rev && tree(&self.root, None)? == rev,
             "source changed"
         );
-        let fitted = board::resize(&text, &board::BoardSize::default(), &edges, uuid)?;
+        let fitted = if blank {
+            let size = board::BoardSize {
+                width_nm: options.area.map(|a| a[0]),
+                height_nm: options.area.map(|a| a[1]),
+                ..Default::default()
+            };
+            board::resize(&text, &size, &edges, uuid)?
+        } else {
+            text.clone()
+        };
         let mut data = board::inspect(&fitted)?;
         data["scene"] = board::scene(&fitted)?;
         data["pads"] = board::pads(&text)?;
         data["edges"] = json!(edges);
+        if let Some(poses) = spread {
+            data["placements"] = json!(poses);
+        }
+        data["power_nets"] = board::track_widths(&text, &self.state_loads(&text, new)?)?;
         data["digest"] = json!(hash(&text));
         Ok(data)
     }
@@ -884,6 +964,7 @@ impl Project {
             copper: board::CopperEdit::default(),
             sheets: vec![],
             zones: vec![],
+            layout_again: false,
         })
     }
     pub fn draft(&self, d: Draft) -> Result<Value> {
@@ -907,6 +988,7 @@ impl Project {
             copper: copper_edit,
             sheets,
             mut zones,
+            layout_again,
         } = d;
         ensure!(
             placements.is_empty() || layout.is_some(),
@@ -977,22 +1059,39 @@ impl Project {
         ensure!(tree(&base, Some(&candidate))? == revision, "copy mismatch");
         let p = candidate.join(&self.name);
         let mut edges = vec![];
+        // The blank template's outline is fitted to the parts. A board with an
+        // outline of its own keeps it.
+        let mut fit = board.is_some();
         let src = if let Some(digest) = &layout {
             ensure!(
                 sheets.is_empty(),
                 "Export and reopen the schematic before generating the PCB"
             );
-            let (text, report) = self.populate(&base, placements, false)?;
-            edges = report;
-            ensure!(hash(&text) == *digest, "starter layout changed");
+            fit |= board::is_template(&fs::read_to_string(&p)?)?;
+            let size = board.as_ref().and_then(|b| b.width_nm.zip(b.height_nm));
+            let options = board::LayoutOptions {
+                area: size.map(|(w, h)| [w, h]),
+                spread: false,
+            };
+            let made = self.populate(&base, placements, false, &options)?;
+            let text = made.text;
+            edges = made.edges;
+            ensure!(
+                layout_again || hash(&text) == *digest,
+                "starter layout changed: the placements differ from the cf_layout call with this digest. Send the same placements, or run cf_layout with the new ones and use its digest"
+            );
             text
         } else {
             fs::read_to_string(&p)?
         };
         let placed_by_cf = layout.is_some() || sync_pcb || board::has_layout_ids(&src, layout_id)?;
-        let settings =
-            quality::configure(&p.with_extension("kicad_pro"), fab_profile, placed_by_cf)?;
-        let src = if let Some(profile) = fab_profile {
+        let profile = fab_profile.as_deref().map(quality::profile).transpose()?;
+        let settings = quality::configure(
+            &p.with_extension("kicad_pro"),
+            profile.as_ref(),
+            placed_by_cf,
+        )?;
+        let src = if let Some(profile) = &profile {
             ensure!(
                 !sync_pcb,
                 "apply fabrication profiles separately from PCB sync"
@@ -1001,22 +1100,32 @@ impl Project {
                 autoroute
                     .as_ref()
                     .and_then(|a| a.copper_layers)
-                    .is_none_or(|n| n == profile.layers()),
+                    .is_none_or(|n| n == profile.copper_layers),
                 "autoroute layer count conflicts with fabrication profile"
             );
-            board::router::expand_stack(&src, profile.layers())?
+            board::router::expand_stack(&src, profile.copper_layers)?
         } else {
             src
         };
-        let src = board::edit_copper(&src, &copper_edit, uuid)?;
-        let poses = moves
-            .iter()
-            .map(|m| (m.id.as_str(), [m.x_nm, m.y_nm], m.turns))
-            .collect::<Vec<_>>();
+        let mut src = board::edit_copper(&src, &copper_edit, uuid)?;
+        // One part after the other, so tracks between two moved parts follow both.
+        for m in &moves {
+            ensure!(m.turns < 4, "turns must be 0 to 3");
+            let xy = [m.x_nm, m.y_nm];
+            if m.flip {
+                // Pads change side, so the old tracks cannot follow them.
+                src = board::flip(&src, &[&m.id])?;
+            } else if m.tracks == Tracks::Follow {
+                let carried = board::carry(&src, &m.id, xy, m.turns)?;
+                src = board::edit_copper(&src, &carried, uuid)?;
+            }
+            let turns = if m.flip { (m.turns + 2) % 4 } else { m.turns };
+            src = board::edit_pcb(&src, &[(&m.id, xy, turns)], &[], &[], uuid)?;
+        }
         let mut routing = Value::Null;
         let mut routed_vias = vec![];
-        let mut placed = board::edit_pcb(&src, &poses, &[], &[], uuid)?;
-        if board.is_some() || layout.is_some() {
+        let mut placed = src;
+        if fit {
             placed = board::resize(
                 &placed,
                 board.as_ref().unwrap_or(&board::BoardSize::default()),
@@ -1059,6 +1168,27 @@ impl Project {
         fs::write(p, &updated)?;
         let sch = Path::new(&self.name).with_extension("kicad_sch");
         let mut changed = std::collections::HashSet::new();
+        let mut crowded = vec![];
+        let hierarchy = if sheets.is_empty() {
+            (String::new(), json!([]))
+        } else {
+            let v = board::schematic::scene(&fs::read_to_string(candidate.join(&sch))?)?;
+            (
+                v["id"].as_str().unwrap_or_default().to_owned(),
+                v["annotations"].clone(),
+            )
+        };
+        // Where new symbols of a sheet belong: the root, or a child used once.
+        let instance = |file: &str| -> Option<String> {
+            if Path::new(file) == sch {
+                return Some(format!("/{}", hierarchy.0));
+            }
+            let mut uses = hierarchy.1.as_array()?.iter().filter(|a| a["file"] == file);
+            let id = uses.next()?["id"].as_str()?;
+            uses.next()
+                .is_none()
+                .then(|| format!("/{}/{id}", hierarchy.0))
+        };
         for op in &sheets {
             ensure!(
                 changed.insert(&op.file)
@@ -1081,19 +1211,32 @@ impl Project {
                 &text,
                 op,
                 sch.file_stem().unwrap().to_str().context("project name")?,
-                Path::new(&op.file) == sch,
+                instance(&op.file).as_deref(),
                 uuid,
                 &external,
                 footprint,
             )?;
+            let new: std::collections::HashSet<String> =
+                op.symbols.iter().map(|s| s.reference.clone()).collect();
+            crowded.extend(board::schematic::crowded(&edited, &new)?);
             fs::write(path, edited)?;
+        }
+        let new: std::collections::HashSet<&str> = sheets
+            .iter()
+            .flat_map(|op| &op.symbols)
+            .filter(|s| s.id.is_none() && !s.reference.starts_with('#'))
+            .map(|s| s.reference.as_str())
+            .collect();
+        if !new.is_empty() {
+            unique_references(&candidate.join(&sch), &new)?;
         }
         let mut diff = Value::Null;
         if sync_pcb {
-            let donor = self.populate(&candidate, &[], true)?.0;
+            let donor = self
+                .populate(&candidate, &[], true, &Default::default())?
+                .text;
             let removed = sheets
                 .iter()
-                .filter(|s| Path::new(&s.file) == sch)
                 .flat_map(|s| s.remove.iter().cloned())
                 .collect();
             let (merged, changes) = board::synchronize(&updated, &donor, &removed)?;
@@ -1124,6 +1267,10 @@ impl Project {
         let digest = tree(&candidate, None)?;
         ensure!(digest != revision, "empty draft");
         let mut check = self.check(dir, sync_pcb, placed_by_cf)?;
+        // A new placement can be saved first and routed afterwards.
+        if layout.is_some() && autoroute.is_none() {
+            policy::allow_unrouted(&mut check);
+        }
         let checked_text = fs::read_to_string(candidate.join(&self.name))?;
         quality::review(
             &checked_text,
@@ -1139,6 +1286,9 @@ impl Project {
         let loads = self.loads();
         if !loads.is_empty() {
             quality::review_loads(&checked_text, &mut check, &loads)?;
+        }
+        if !routes.is_empty() || !copper_edit.is_empty() {
+            quality::review_widths(&checked_text, &mut check, &loads)?;
         }
         if !edges.is_empty() {
             check["edges"] = json!(edges);
@@ -1163,11 +1313,9 @@ impl Project {
             check["route_feedback"] = json!({"warnings":&warnings[..warnings.len().min(100)], "truncated": warnings.len()>100});
             let mut transitions = vec![];
             for (index, route) in routes.iter().enumerate() {
-                let mut from = route.layer.as_str();
-                for via in &route.vias {
-                    let to = if from == "F.Cu" { "B.Cu" } else { "F.Cu" };
+                for (via, side) in route.vias.iter().zip(route.layers().windows(2)) {
+                    let (from, to) = (side[0], side[1]);
                     transitions.push(json!({"route":index,"net":route.net,"xy_nm":route.points[via.point],"from":from,"to":to,"size_nm":via.size_nm,"drill_nm":via.drill_nm}));
-                    from = to;
                 }
             }
             check["transitions"] = json!(transitions);
@@ -1224,6 +1372,9 @@ impl Project {
             check["allowed"] = json!(check["allowed"] == true && erc["allowed"] == true);
             check["erc"] = erc;
             check["polarity"] = json!(polarity(&candidate.join(&sch))?);
+            if !crowded.is_empty() {
+                check["crowded_symbols"] = json!(crowded);
+            }
         }
         let id = moves.first().map(|x| &x.id);
         let xy = moves.first().map(|x| [x.x_nm, x.y_nm]);
@@ -1243,6 +1394,42 @@ impl Project {
         Ok(
             json!({"transaction":tx,"digest":digest,"validation":check,"id":id,"xy_nm":xy,"published":false}),
         )
+    }
+    /// What an earlier draft of this project asked for, to correct and send again.
+    pub fn draft_input(&self, tx: &str) -> Result<Value> {
+        ensure!(
+            tx.len() == 64 && tx.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid transaction"
+        );
+        let bytes = fs::read(self.store.join(tx).join("ticket.json"))
+            .context("unknown draft. It may belong to another project")?;
+        ensure!(hash(&bytes) == tx, "ticket modified");
+        let mut t: Value = serde_json::from_slice(&bytes)?;
+        ensure!(
+            t["project"] == json!(self.root) && t["board"] == self.name,
+            "different project"
+        );
+        let mut out = json!({});
+        for (from, to) in [
+            ("revision", "revision"),
+            ("outline", "board"),
+            ("fab_profile", "fab_profile"),
+            ("autoroute", "autoroute"),
+            ("sync_pcb", "sync_pcb"),
+            ("layout", "layout"),
+            ("placements", "placements"),
+            ("moves", "moves"),
+            ("sheets", "sheets"),
+            ("routes", "routes"),
+            ("copper", "copper"),
+            ("zones", "zones"),
+        ] {
+            let v = t[from].take();
+            if !v.is_null() {
+                out[to] = v;
+            }
+        }
+        Ok(out)
     }
     /// Fill zones with KiCad on a scratch copy and keep only the computed fill,
     /// so the candidate, its digest, previews and exports carry the real result.
@@ -1450,7 +1637,7 @@ mod package_tests {
             fs::create_dir(&dir)?;
             let path = dir.join("Blank.kicad_pcb");
             fs::write(&path, pcb)?;
-            let v = drc(&path, &t.path().join("check.json"))?;
+            let v = check_board(&path, &t.path().join("check.json"), false)?;
             assert!(!v["unconnected_items"].as_array().unwrap().is_empty());
             assert!(
                 v["violations"]

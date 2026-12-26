@@ -44,6 +44,8 @@ try:
         page.click("#library")
         page.click("#kicadLib")
         page.fill("#lookupPart", "amplifier")
+        # The first search reads all installed libraries.
+        expect(page.locator("#matchCount")).to_contain_text("1-25", timeout=120000)
         page.click("#nextParts")
         expect(page.locator("#matchCount")).to_contain_text("26-50")
         page.click("#prevParts")

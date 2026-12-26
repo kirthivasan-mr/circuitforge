@@ -61,13 +61,13 @@ Version 0.4.0 was packaged from this source: root CircuitForge.exe, both ZIPs an
 
 ## Tracks follow parts | 22 December 2026
 
-In `ui/copper.js`, `attached(p)` finds the copper that a part's pads hold and `redraw` returns the edits for a new pose. `movePart` wraps both for typed positions, rotation and chat. A drag calls `attached` once and replans from the state before the drag. The result is ordinary `copper` edits next to the footprint move, so the engine did not change. Agent `moves` in `cf_draft` still leave tracks behind. Doing the same for agents means porting this planner to Rust. `tests/part_tracks_ui.py <exe>` covers it. 331 moves and rotations on the logger and TinyTapeout boards kept every pad connection.
+In `ui/copper.js`, `attached(p)` finds the copper that a part's pads hold and `redraw` returns the edits for a new pose. `movePart` wraps both for typed positions, rotation and chat. A drag calls `attached` once and replans from the state before the drag. The result is ordinary `copper` edits next to the footprint move, so the engine did not change. `core/src/board/carry.rs` is the same planner in Rust for agent `moves` in `cf_draft`. The editor sends `tracks: "keep"` because it plans the copper itself. Change both together. `tests/part_tracks_ui.py <exe>` covers it. 331 moves and rotations on the logger and TinyTapeout boards kept every pad connection.
 
 ## Track editing | 22 December 2026
 
 `core/src/board/copper.rs` removes, reshapes or adds single segments and vias by UUID and refuses locked, grouped, repeated or unknown IDs. Drafts take it as `copper`, applied before footprint moves and new routes. The workspace and `cf_draft` share it. `ui/copper.js` holds the editor side: `copper.changed` maps saved UUIDs to a new item or null, and `copper.added` lists new pieces. Editing a piece of a route that is still pending turns that route into added pieces. `slideTrack` and `moveVia` plan a drag from the state before it and return edits, so undo and recovery need nothing extra. `tests/copper_ui.py <exe>` covers drags, width, deletion, redrawing, undo, recovery, locks, DRC and save. Dragging does not avoid or push other copper, and arcs can only be deleted.
 
-`src/workspace.rs` sends app.js, studio.js, copper.js and chat.js as one `/app.js`. Keep it that way: tiny_http 0.12 can leave a connection unanswered when a burst needs more than its four idle threads. With one more script file, 6 of 63 page loads hung. With one file, none of 66 did. Top-level names must be unique across the four files. To check, join them in that order and run `node --check`.
+`src/workspace.rs` sends app.js, studio.js, text.js, copper.js, chat.js and welcome.js as one `/app.js`. Keep it that way: tiny_http 0.12 can leave a connection unanswered when a burst needs more than its four idle threads. With one more script file, 6 of 63 page loads hung. With one file, none of 66 did. Top-level names must be unique across these files. To check, join them in that order and run `node --check`.
 
 ## Hand-placed vias | 22 December 2026
 

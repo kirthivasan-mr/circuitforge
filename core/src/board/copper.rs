@@ -89,10 +89,7 @@ pub fn edit_copper(
     }
     ensure!(edit.len() <= 1024, "too many copper edits");
     let n = root(s)?;
-    ensure!(
-        n.tag() == "kicad_pcb" && matches!(n.field("version"), "20241229" | "20260206"),
-        "unsupported board version"
-    );
+    editable(&n)?;
     let fixed = fixed_ids(&n);
     let mut used = BTreeSet::new();
     let mut find = |id: &str| -> Result<&Node> {

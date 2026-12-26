@@ -1,5 +1,6 @@
 """Run against a built executable. All profiles and project files are disposable."""
 
+import lab  # noqa: F401
 import json, os, subprocess, sys, tempfile
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -16,6 +17,13 @@ env = dict(
     USERPROFILE=str(root),
     APPDATA=str(root / "appdata"),
 )
+
+# KiCad may be installed below the real LOCALAPPDATA, which this test hides.
+kicad = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/KiCad/10.0"
+if kicad.is_dir():
+    env["PATH"] = str(kicad / "bin") + os.pathsep + env["PATH"]
+    env.setdefault("KICAD10_FOOTPRINT_DIR", str(kicad / "share/kicad/footprints"))
+    env.setdefault("KICAD10_SYMBOL_DIR", str(kicad / "share/kicad/symbols"))
 
 
 def start(*args):

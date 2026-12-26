@@ -110,6 +110,21 @@ fn parse<'a>(s: &'a str, p: &mut usize, depth: u8) -> Result<Node<'a>> {
         kids,
     })
 }
+/// Edits keep the exact text of KiCad 9 and 10 boards. Other formats can be read.
+fn editable(n: &Node) -> Result<()> {
+    ensure!(n.tag() == "kicad_pcb", "expected a KiCad board");
+    let version = n.field("version");
+    ensure!(
+        matches!(version, "20241229" | "20260206"),
+        "unsupported board version {version}: boards in {} KiCad format can only be viewed. In CircuitForge use Open project, then Upgrade a copy to KiCad 10, and edit that copy. Or open and save the board once in KiCad 10",
+        if version < "20241229" {
+            "an older"
+        } else {
+            "a different"
+        }
+    );
+    Ok(())
+}
 fn root(s: &str) -> Result<Node<'_>> {
     let mut p = s.len() - s.trim_start().len();
     let n = parse(s, &mut p, 0)?;
@@ -126,6 +141,33 @@ fn nm(v: &str) -> Result<i64> {
 }
 fn pos(n: &Node) -> Result<[i64; 2]> {
     Ok([nm(n.arg(1))?, nm(n.arg(2))?])
+}
+/// Turn a point counterclockwise as KiCad does, with y pointing down. Quarter
+/// turns are exact.
+fn turned([x, y]: [i64; 2], deg: f64) -> [i64; 2] {
+    match deg.rem_euclid(360.) {
+        0. => [x, y],
+        90. => [y, -x],
+        180. => [-x, -y],
+        270. => [-y, x],
+        a => {
+            let (s, c) = a.to_radians().sin_cos();
+            let [x, y] = [x as f64, y as f64];
+            [
+                (x * c + y * s).round() as i64,
+                (y * c - x * s).round() as i64,
+            ]
+        }
+    }
+}
+/// The angle of an `at` node in degrees.
+fn degrees(at: &Node) -> Result<f64> {
+    let a = match at.arg(3) {
+        "" => 0.,
+        text => text.parse::<f64>()?,
+    };
+    ensure!(a.is_finite() && a.abs() <= 360., "unsupported rotation");
+    Ok(a)
 }
 fn has_outline(f: &Node) -> bool {
     f.kids.iter().any(|g| g.field("layer") == "Edge.Cuts")
@@ -233,8 +275,12 @@ pub fn translate(s: &str, id: &str, xy: [i64; 2]) -> Result<String> {
     edit_pcb(s, &[(id, xy, 0)], &[], &[], || unreachable!())
 }
 
+mod carry;
 mod copper;
+mod flip;
+pub use carry::carry;
 pub use copper::{CopperEdit, TrackEdit, ViaEdit, edit_copper};
+pub use flip::flip;
 mod edit;
 mod layout;
 mod loads;
@@ -245,8 +291,10 @@ mod placement;
 pub use placement::{BoardSize, Placement, resize, size_review};
 mod polarity;
 pub use edit::{Route, Via, edit_pcb};
-pub use layout::{populate, populate_with_edges};
-pub use loads::{Loads, load_review};
+pub use layout::{
+    Options as LayoutOptions, Populated, Sheet, is_template, populate, populate_design,
+};
+pub use loads::{Loads, load_review, track_widths, wide_tracks};
 mod outline;
 mod review;
 mod zone;

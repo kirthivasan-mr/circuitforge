@@ -356,6 +356,7 @@ fn through_vias_switch_layers_in_order_and_preserve_the_net() {
         point,
         size_nm: 800_000,
         drill_nm: 400_000,
+        to: None,
     };
     let mut route = Route {
         net: "SIGNAL".into(),

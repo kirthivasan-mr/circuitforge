@@ -1,5 +1,7 @@
-//! Generate local production files from a committed, unchanged project.
-//! Normal edit comparison permits existing errors. This gate does not.
+//! Generate local production files from a saved, unchanged project. Normal edit
+//! comparison permits existing errors. This gate does not, whether the board was
+//! saved here or in KiCad. Quality findings that are a matter of judgement are
+//! put to the user, and what they accept is recorded in the ZIP.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -23,7 +25,87 @@ fn clean(report: &Value) -> Result<Value> {
     Ok(evidence)
 }
 
+/// Optional files beside the Gerbers, drills, BOM and positions.
+const EXTRA: [&str; 4] = ["pdf", "step", "ipc2581", "odb"];
+
 impl Project {
+    #[allow(clippy::too_many_arguments)]
+    fn extras(
+        &self,
+        dir: &Path,
+        pcb: &Path,
+        sch: &Path,
+        stem: &str,
+        wanted: &[String],
+        layers: &[&str],
+        files: &mut BTreeMap<String, Vec<u8>>,
+    ) -> Result<()> {
+        let copper = layers
+            .iter()
+            .filter(|l| l.ends_with(".Cu") || l.ends_with(".Silkscreen"))
+            .copied()
+            .collect::<Vec<_>>()
+            .join(",");
+        /// Output kind, file name, input, KiCad arguments and first bytes.
+        type Job<'a> = (&'a str, String, &'a Path, Vec<&'a str>, &'a [u8]);
+        let jobs: [Job; 5] = [
+            (
+                "pdf",
+                format!("{stem}-schematic.pdf"),
+                sch,
+                vec!["sch", "export", "pdf"],
+                b"%PDF",
+            ),
+            (
+                "pdf",
+                format!("{stem}-board.pdf"),
+                pcb,
+                vec![
+                    "pcb",
+                    "export",
+                    "pdf",
+                    "--mode-multipage",
+                    "--common-layers",
+                    "Edge.Cuts",
+                    "--layers",
+                    &copper,
+                ],
+                b"%PDF",
+            ),
+            (
+                "step",
+                format!("{stem}.step"),
+                pcb,
+                vec!["pcb", "export", "step", "--subst-models"],
+                b"ISO-10303-21",
+            ),
+            (
+                "ipc2581",
+                format!("{stem}-ipc2581.xml"),
+                pcb,
+                vec!["pcb", "export", "ipc2581"],
+                b"<?xml",
+            ),
+            (
+                "odb",
+                format!("{stem}-odb.zip"),
+                pcb,
+                vec!["pcb", "export", "odb"],
+                b"PK",
+            ),
+        ];
+        for (kind, name, input, args, start) in jobs {
+            if !wanted.iter().any(|w| w == kind) {
+                continue;
+            }
+            let out = dir.join(&name);
+            kicad(input, &out, &args).with_context(|| format!("{name} was not created"))?;
+            let bytes = fs::read(&out).with_context(|| format!("{name} was not created"))?;
+            ensure!(bytes.starts_with(start), "KiCad wrote an invalid {name}");
+            files.insert(name, bytes);
+        }
+        Ok(())
+    }
     fn committed(&self, revision: &str) -> Result<String> {
         let folder = self
             .root
@@ -89,22 +171,39 @@ impl Project {
         Ok(tx)
     }
 
-    pub fn manufacture(&self, revision: &str) -> Result<Value> {
+    /// `accept` names the kinds of quality findings the user has seen and accepts.
+    /// `extra` adds optional files: pdf, step, ipc2581 and odb.
+    pub fn manufacture(
+        &self,
+        revision: &str,
+        accept: &[String],
+        extra: &[String],
+    ) -> Result<Value> {
+        for name in extra {
+            ensure!(
+                EXTRA.contains(&name.as_str()),
+                "unknown output {name}, use {}",
+                EXTRA.join(", ")
+            );
+        }
         let _guard = self.lock()?;
-        let tx = self.committed(revision)?;
+        // The receipt of a checked save is evidence. A board without one, such as
+        // one finished in KiCad, passes the same full checks below.
+        let tx = self.committed(revision).ok();
+        let id = tx.clone().unwrap_or_else(|| revision.to_owned());
         let t = tempfile::tempdir_in(&self.store)?;
         let dir = t.path();
         let base = dir.join("base");
         fs::create_dir(&base)?;
         ensure!(
             tree(&self.root, Some(&base))? == revision && tree(&base, None)? == revision,
-            "stale export"
+            "stale revision: the project changed since it was inspected"
         );
         let pcb = base.join(&self.name);
         let sch = pcb.with_extension("kicad_sch");
         ensure!(
             sch.is_file() && pcb.with_extension("kicad_pro").is_file(),
-            "matching schematic and project required"
+            "matching schematic and project required: keep the .kicad_sch and .kicad_pro with the same name beside the board"
         );
         let board = board::inspect(&fs::read_to_string(&pcb)?)?;
         ensure!(
@@ -128,12 +227,27 @@ impl Project {
         quality::review(&text, &mut validation, None, &drc, &settings, &board, zones)?;
         quality::review_loads(&text, &mut validation, &self.loads())?;
         ensure!(
-            validation["allowed"] == true && validation["manufacturing_issues"] == json!([]),
-            "Manufacturing blocked. Review quality findings {}, DRC {} and zones {}",
-            validation["manufacturing_issues"],
+            validation["allowed"] == true,
+            "Manufacturing blocked. Fix the board edge or isolated copper findings {} and zones {}",
             validation["blocking_findings"],
             validation["zones"]["warnings"]
         );
+        let issues = validation["manufacturing_issues"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let open: std::collections::BTreeSet<&str> = issues
+            .iter()
+            .filter_map(|i| i["kind"].as_str())
+            .filter(|k| !accept.iter().any(|a| a == k))
+            .collect();
+        if !open.is_empty() {
+            return Ok(
+                json!({"needs_acceptance":open,"issues":issues,"revision":revision,
+                "message":"No files were made yet. Show these findings to the user. Fix them, or if the user accepts them, call again with accept listing these kinds."}),
+            );
+        }
+        validation["accepted_issues"] = json!(issues);
 
         let out = dir.join("erc.json");
         kicad(
@@ -286,7 +400,9 @@ impl Project {
         for report in ["drc.json", "erc.json"] {
             files.insert(report.into(), fs::read(dir.join(report))?);
         }
+        self.extras(dir, &pcb, &sch, stem, extra, &layers, &mut files)?;
         let metadata = json!({"revision":revision,"transaction":tx,"board":self.name,"validation":validation,
+            "source":if tx.is_some() {"checked CircuitForge save"} else {"saved board, checked for this export"},
             "note":quality::NOTICE});
         files.insert("Review.json".into(), serde_json::to_vec_pretty(&metadata)?);
         let bytes = archive::zip(&files)?;
@@ -297,12 +413,12 @@ impl Project {
         ensure!(
             tree(&base, None)? == revision
                 && tree(&self.root, None)? == revision
-                && self.committed(revision)? == tx,
+                && self.committed(revision).ok() == tx,
             "export changed during generation"
         );
         let path = self.root.parent().unwrap().join(format!(
             "{stem}-manufacturing-{}-{}.zip",
-            &tx[..16],
+            &id[..16],
             &digest[..12]
         ));
         staged
