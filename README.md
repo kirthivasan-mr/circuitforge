@@ -19,9 +19,9 @@ CircuitForge is in active development. Passing the checks does not prove that a 
 
 ## Install
 
-You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or 10.0.9](https://www.kicad.org/download/) with its standard libraries.
+You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or a later 10.0 version](https://www.kicad.org/download/) with its standard libraries.
 
-1. Download `CircuitForge-Setup-0.4.5.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
+1. Download `CircuitForge-Setup-0.4.6.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
 2. Restart those agents.
 3. Open CircuitForge. The first time, a short introduction shows how it works and how agents connect. Then choose **New project** or **Open existing project**.
 
@@ -37,6 +37,15 @@ Click **Connect agents**, leave the ones you want ticked and click **Connect**. 
 Then ask your agent something like *"Build a USB-C powered LED circuit in CircuitForge and route it."* See the [agent guide](docs/PHASE2.md) for the tools.
 
 ## What is new
+
+**0.4.6**: fixes for 52 known limits.
+
+- Schematic text no longer overlaps, and tracks are easy to see on the dark green 3D board.
+- The board stays on screen while an agent works or pauses, and an agent can save the placement before routing.
+- Flip parts to the other side, route on inner layers, and place parts on child sheets.
+- The autorouter handles parts on the back and at any angle.
+- Boards finished in KiCad can be exported, also as PDF, STEP, IPC-2581 or ODB++. You can accept findings that need judgement.
+- Long checks show their progress and can be cancelled.
 
 **0.4.5**: setup can update CircuitForge while agents are connected.
 

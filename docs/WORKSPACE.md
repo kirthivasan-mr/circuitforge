@@ -1,4 +1,4 @@
-# CircuitForge 0.4.5
+# CircuitForge 0.4.6
 
 See the [README](../README.md) for installation and connecting agents. Sections with a date describe the feature as it was added.
 

@@ -55,7 +55,8 @@ fn run() -> Result<()> {
     }
     if args.len() < 3 {
         println!(
-            "CircuitForge 0.4.5\nUsage: circuitforge mcp\n       circuitforge <board.kicad_pcb> <inspect|preview|draft|layout|validate|transaction|manufacture|mcp> [JSON or @file]\nExample: circuitforge samples/Probe/Probe.kicad_pcb inspect"
+            "CircuitForge {}\nUsage: circuitforge mcp\n       circuitforge <board.kicad_pcb> <inspect|preview|draft|layout|validate|transaction|manufacture|mcp> [JSON or @file]\nExample: circuitforge samples/Probe/Probe.kicad_pcb inspect",
+            env!("CARGO_PKG_VERSION")
         );
         return Ok(());
     }

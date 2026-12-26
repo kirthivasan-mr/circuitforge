@@ -14,6 +14,12 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## Fixed limits | 26 December 2026
+
+- [FIX-LIMITS.md](FIX-LIMITS.md) lists what changed, what was checked and what is open: B2 (signing), B4 (Linux) and part of R4.
+- New files: `core/src/board/flip.rs`, `core/src/board/carry.rs`, `src/project/kicad.rs` and `ui/text.js`. CI runs format, Clippy and the Rust tests on Windows.
+- Packaged as 0.4.6: root exe, both ZIPs and `CircuitForge-Setup-0.4.6.exe`.
+
 ## Updating with agents connected | 26 December 2026
 
 - An agent's `CircuitForge.exe mcp` has no window, so Windows' Restart Manager cannot close it and the 0.4.4 update failed with "Access is denied". `CloseAgentCopies` in `installer/CircuitForge.iss` ends such copies before the file check, again just before the program is replaced, and before uninstalling. It matches the program path in `{app}` and a command line ending in ` mcp`; editor windows and copies in other folders are not touched.

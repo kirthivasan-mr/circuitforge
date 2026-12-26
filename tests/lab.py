@@ -5,6 +5,7 @@ CIRCUITFORGE_KEEP_LAB=1 keeps them all."""
 import atexit
 import os
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -33,12 +34,23 @@ def _leave(code=0):
     _exit(code)
 
 
+def _again(remove, path, _error):
+    """Windows marks some folders of a test profile read-only."""
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        remove(path)
+    except OSError:
+        pass
+
+
 @atexit.register
 def _clean():
     if _failed or os.environ.get("CIRCUITFORGE_KEEP_LAB") == "1":
         return
     for path in _made:
-        shutil.rmtree(path, ignore_errors=True)
+        # Python 3.12 renamed this option.
+        option = "onexc" if sys.version_info >= (3, 12) else "onerror"
+        shutil.rmtree(path, **{option: _again})
 
 
 tempfile.mkdtemp = _mkdtemp

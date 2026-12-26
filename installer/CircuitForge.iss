@@ -3,7 +3,7 @@
 ; MCP tasks always target the original Windows user, including all-users installs.
 
 #define AppName "CircuitForge"
-#define AppVersion "0.4.5"
+#define AppVersion "0.4.6"
 #define AppExe "CircuitForge.exe"
 ; Pass /DExeSource=<path> to package a build without replacing the root executable.
 #ifndef ExeSource
@@ -153,7 +153,7 @@ begin
     Result := 'KiCad 10 was found on this computer.'
   else
     Result := 'KiCad 10 was not found. CircuitForge opens without it, but design checks, layout, ' +
-      '3D and manufacturing files need KiCad 10.0.8 or 10.0.9 from kicad.org.';
+      '3D and manufacturing files need KiCad 10.0.8 or a later 10.0 version from kicad.org.';
 end;
 
 const

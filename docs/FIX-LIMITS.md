@@ -175,7 +175,7 @@ Done when: the same buck converter task shows one parts list before the first pl
 
 ## State of the fixes
 
-26 December 2026, not released yet.
+26 December 2026, part of version 0.4.6.
 
 **Still open**
 
@@ -208,4 +208,4 @@ Done when: the same buck converter task shows one parts list before the first pl
 - 3D view: before and after pictures of the logger and the USB-C DAC from an angle, top, bottom and see-through.
 - Schematic text: the LM74700-Q1 sheet in `tests/sheet_text_ui.py` at all four rotations, compared with KiCad's SVG export.
 
-**Tests:** all 95 Rust tests, format and Clippy pass, and so do the workflow tests. Not run: the installer and packaging tests, `logger_suite.py` and `upgrade_kicad10.py`.
+**Tests:** all 95 Rust tests, format and Clippy pass, and so do the workflow tests. The installer and packaging tests pass with the 0.4.6 files. Not run: `logger_suite.py` and `upgrade_kicad10.py`.
