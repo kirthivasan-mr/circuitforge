@@ -8,6 +8,12 @@ print(root, flush=True)
 # Executable to package: the root one, or another build passed as an argument.
 packaged = Path(next((a for a in sys.argv[1:] if a[0] != "-"), "CircuitForge.exe")).resolve()
 source = f"/DExeSource={packaged}"
+
+
+def log_text(index):
+    return (root / f"install{index}.log").read_text(encoding="utf-8-sig")
+
+
 compiler = next(
     p
     for p in [
@@ -28,7 +34,7 @@ if not Path("target/installer-samples").is_dir():
     stage()
 if "--no-build" not in sys.argv:
     subprocess.run([compiler, "/Q", source, "installer/CircuitForge.iss"], check=True)
-setup = Path("CircuitForge-Setup-0.4.4.exe")
+setup = Path("CircuitForge-Setup-0.4.5.exe")
 assert setup.is_file()
 # Test-only setup disables uninstall registration and user WebView cleanup.
 subprocess.run(
@@ -37,6 +43,20 @@ subprocess.run(
 )
 app = root / "Application Folder"
 exe = app / "CircuitForge.exe"
+
+
+def agent(program):
+    """A background copy, as an agent keeps it running."""
+    return subprocess.Popen(
+        [program, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL
+    )
+
+
+# A copy in another folder must survive every install and the uninstall.
+elsewhere = root / "Elsewhere/CircuitForge.exe"
+elsewhere.parent.mkdir()
+elsewhere.write_bytes(packaged.read_bytes())
+bystander = agent(elsewhere)
 for index, tasks in enumerate(
     ["", "antigravity", "claude,codex", "antigravity,claude"]
 ):
@@ -64,6 +84,11 @@ for index, tasks in enumerate(
             path.write_text(json.dumps(original), encoding="utf-8-sig")
     if index:
         (profile / ".codex").mkdir()
+    # Updates run while two agents are connected.
+    connected = [agent(exe), agent(exe)] if index else []
+    if index:
+        time.sleep(0.5)
+        assert all(p.poll() is None for p in connected)
     subprocess.run(
         [
             root / setup.name,
@@ -81,7 +106,10 @@ for index, tasks in enumerate(
         env=env,
     )
     assert exe.read_bytes() == packaged.read_bytes()
-    log = (root / f"install{index}.log").read_text(encoding="utf-8-sig")
+    assert all(p.wait(5) is not None for p in connected)
+    assert log_text(index).count("Closing agent copy") == len(connected)
+    assert bystander.poll() is None
+    log = log_text(index)
     offered = re.findall(r"Agent found: (\w+)", log)
     assert offered == (["claude", "codex"] if index else ["claude"]), offered
     for name, path in paths.items():
@@ -130,6 +158,7 @@ assert (
 )
 assert bad.read_bytes() == b"{bad"
 subprocess.run([sys.executable, "tests/live_project.py", exe], check=True)
+connected = agent(exe)
 subprocess.run(
     [next(app.glob("unins*.exe")), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
     env=env,
@@ -141,6 +170,8 @@ for _ in range(50):
         break
     time.sleep(0.2)
 assert not exe.exists()
+assert connected.wait(5) is not None and bystander.poll() is None
+bystander.kill()
 print(
     "PASS packaged executable, malformed config protection, live workspace and uninstall"
 )

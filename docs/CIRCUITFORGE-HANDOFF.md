@@ -14,6 +14,12 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## Updating with agents connected | 26 December 2026
+
+- An agent's `CircuitForge.exe mcp` has no window, so Windows' Restart Manager cannot close it and the 0.4.4 update failed with "Access is denied". `CloseAgentCopies` in `installer/CircuitForge.iss` ends such copies before the file check, again just before the program is replaced, and before uninstalling. It matches the program path in `{app}` and a command line ending in ` mcp`; editor windows and copies in other folders are not touched.
+- `tests/installer.py` updates and uninstalls with agents running, and keeps one running from another folder.
+- Packaged as 0.4.5: root exe, both ZIPs and `CircuitForge-Setup-0.4.5.exe`.
+
 ## Setup, introduction and commands | 26 December 2026
 
 - `src/dialog.rs` opens the Windows file dialogs in this process (IFileDialog through the `windows` crate that wry already uses). They replace PowerShell with Windows Forms, which ran at 96 DPI and was stretched on scaled displays. `OWNER` holds the native window; in the browser fallback the dialogs have no owner. Cancelling returns `cancelled` and keeps the open project.

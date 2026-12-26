@@ -3,7 +3,7 @@
 ; MCP tasks always target the original Windows user, including all-users installs.
 
 #define AppName "CircuitForge"
-#define AppVersion "0.4.4"
+#define AppVersion "0.4.5"
 #define AppExe "CircuitForge.exe"
 ; Pass /DExeSource=<path> to package a build without replacing the root executable.
 #ifndef ExeSource
@@ -89,7 +89,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Pictures for the Ready page. First, so that setup finds them quickly.
 Source: "art\ready-*.png"; Flags: dontcopy
-Source: "{#ExeSource}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
+Source: "{#ExeSource}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion; BeforeInstall: CloseAgentCopies
 Source: "..\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -291,6 +291,52 @@ end;
 
 var
   AnyConnected: Boolean;
+
+{ Agents keep a windowless "CircuitForge.exe mcp" running, which locks the program file.
+  Close those from this folder only. Windows with a project open are left to the user. }
+procedure CloseAgentCopies();
+var
+  Locator, Service, Found, Process: Variant;
+  Exe, Path, Line: String;
+  I: Integer;
+begin
+  Exe := Lowercase(ExpandConstant('{app}\{#AppExe}'));
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\cimv2');
+    Found := Service.ExecQuery('SELECT * FROM Win32_Process WHERE Name = "{#AppExe}"');
+    for I := 0 to Found.Count - 1 do
+    begin
+      Process := Found.ItemIndex(I);
+      if VarIsNull(Process.ExecutablePath) or VarIsNull(Process.CommandLine) then Continue;
+      Path := Process.ExecutablePath;
+      Line := Process.CommandLine;
+      Line := Lowercase(Trim(Line));
+      if (Lowercase(Path) = Exe) and (Copy(Line, Length(Line) - 3, 4) = ' mcp') then
+      begin
+        Log('Closing agent copy: ' + Line);
+        Process.Terminate(0);
+        AnyConnected := True;
+        { Windows releases the file shortly after the program ends. }
+        Sleep(500);
+      end;
+    end;
+  except
+    Log('Agent copies not checked: ' + GetExceptionMessage);
+  end;
+end;
+
+{ Before setup looks for programs that use its files. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseAgentCopies();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then CloseAgentCopies();
+end;
 
 procedure ConfigureClient(Task, DisplayName: String);
 var
