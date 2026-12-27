@@ -8,7 +8,11 @@ use std::{
     sync::OnceLock,
 };
 
-pub const MISSING: &str = "Open or create a project in CircuitForge first";
+pub const MISSING: &str = "No project is open in CircuitForge. Do not design in your own workspace folder instead, and do not write KiCad files yourself. For a new design call cf_open with new {\"name\":\"...\"}: it makes the project and opens it in CircuitForge. To work on an existing one, ask the user to open it in CircuitForge";
+/// A new project an agent asked for, until a window that is open without a
+/// project takes it.
+const REQUEST: &str = "open-request.json";
+const REQUEST_MS: u128 = 30_000;
 pub fn home() -> Result<PathBuf> {
     Ok(std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
@@ -75,6 +79,62 @@ pub fn current() -> Result<Project> {
         MISSING
     );
     Project::new(v["path"].as_str().context(MISSING)?)?.live()
+}
+fn now_ms() -> Result<u128> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis())
+}
+pub fn plain(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
+}
+/// The project an agent asked to open. Each request is handed out once.
+pub fn take_request() -> Option<String> {
+    let file = directory().ok()?.join(REQUEST);
+    let v: Value = serde_json::from_slice(&fs::read(&file).ok()?).ok()?;
+    fs::remove_file(&file).ok()?;
+    let asked = u128::from(v["t"].as_u64()?);
+    (now_ms().ok()?.saturating_sub(asked) < REQUEST_MS)
+        .then(|| v["path"].as_str().map(str::to_owned))?
+}
+/// Show a project in CircuitForge: in a window that has none open yet, otherwise
+/// in a new window. Returns once the project is the active one.
+pub fn show(p: &Project) -> Result<Project> {
+    use std::time::{Duration, Instant};
+    let path = plain(&p.path());
+    let dir = directory()?;
+    fs::create_dir_all(&dir)?;
+    let file = dir.join(REQUEST);
+    atomic(
+        &file,
+        &serde_json::to_vec(&json!({"path":path,"t":now_ms()? as u64}))?,
+    )?;
+    let begin = Instant::now();
+    let mut started = false;
+    while begin.elapsed() < Duration::from_secs(30) {
+        if let Ok(open) = current()
+            && open.path() == p.path()
+        {
+            return Ok(open);
+        }
+        if !started && begin.elapsed() > Duration::from_secs(3) {
+            started = true;
+            // Nobody took the request, so no window is waiting for a project.
+            if fs::remove_file(&file).is_ok() {
+                std::process::Command::new(std::env::current_exe()?)
+                    .arg(&path)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()?;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    anyhow::bail!(
+        "The project {path} was created, but CircuitForge did not open it. Ask the user to open it there, then call cf_open again"
+    )
 }
 pub fn mcp_config() -> Result<Value> {
     Ok(json!({"command":std::env::current_exe()?,"args":["mcp"]}))

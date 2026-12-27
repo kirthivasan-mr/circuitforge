@@ -35,21 +35,20 @@ pub struct Loads {
     /// Allowed warming of a track above its surroundings.
     #[serde(default)]
     pub temp_rise_c: Option<f64>,
+    /// Voltage per net to ground, where the name does not say it.
+    #[serde(default)]
+    pub voltages_v: BTreeMap<String, f64>,
 }
 impl Loads {
     pub fn is_empty(&self) -> bool {
-        self.currents_a.is_empty() && self.power_w.is_empty()
+        self.currents_a.is_empty() && self.power_w.is_empty() && self.voltages_v.is_empty()
     }
     /// Add stated loads. Nets match by full name, or by a unique last part
     /// such as VCC for /VCC.
     pub fn merge(&mut self, text: &str, new: &Loads) -> Result<()> {
         let b = root(text)?;
         let nets = b.net_names();
-        for (name, amps) in &new.currents_a {
-            ensure!(
-                (0. ..=100.).contains(amps),
-                "current of {name} must be 0 to 100 A"
-            );
+        let full = |name: &String| -> Result<String> {
             let short: Vec<_> = nets
                 .iter()
                 .filter(|n| n.rsplit('/').next() == Some(name))
@@ -69,7 +68,21 @@ impl Loads {
                 );
                 short[0]
             };
-            self.currents_a.insert(net.to_owned(), *amps);
+            Ok(net.to_owned())
+        };
+        for (name, amps) in &new.currents_a {
+            ensure!(
+                (0. ..=100.).contains(amps),
+                "current of {name} must be 0 to 100 A"
+            );
+            self.currents_a.insert(full(name)?, *amps);
+        }
+        for (name, volts) in &new.voltages_v {
+            ensure!(
+                volts.abs() <= 1000.,
+                "voltage of {name} must be -1000 to 1000 V"
+            );
+            self.voltages_v.insert(full(name)?, *volts);
         }
         for (part, watts) in &new.power_w {
             ensure!(
@@ -624,7 +637,7 @@ mod tests {
         Loads {
             currents_a: [("/VCC".to_owned(), amps)].into(),
             power_w: [("U1".to_owned(), watts)].into(),
-            temp_rise_c: None,
+            ..Default::default()
         }
     }
     fn kinds(v: &Value) -> Vec<&str> {

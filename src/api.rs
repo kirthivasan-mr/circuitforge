@@ -20,6 +20,14 @@ fn shape(key: &str) -> anyhow::Error {
             r#"[{"lib":"CircuitForge:Resistor","reference":"R1","value":"4k7","xy":[25400000,25400000],"angle":0}]"#,
         ),
         "connect" => ("array of pin links", r#"[{"from":"R1.1","to":"C1.2"}]"#),
+        "rails" => (
+            "array of rails with power or label",
+            r#"[{"pins":["U1.VDD","U1.VBAT"],"power":"power:+3V3"}]"#,
+        ),
+        "groups" => (
+            "array of titled blocks",
+            r#"[{"title":"MCU Reset","parts":["SW1","R3","C7"]}]"#,
+        ),
         "labels" => ("array of pin labels", r#"[{"pin":"R1.1","text":"GND"}]"#),
         "paths" | "wires" => (
             "array of point lists",
@@ -106,8 +114,18 @@ fn draft_error(a: &Value) -> anyhow::Error {
     shape("revision")
 }
 
+/// The field that names an item of a draft.
+fn item_name(list: &str) -> Option<&'static str> {
+    Some(match list {
+        "symbols" | "placements" => "reference",
+        "groups" => "title",
+        "labels" => "pin",
+        "moves" => "id",
+        _ => return None,
+    })
+}
 /// Start from an earlier draft: the new call holds only what changes. `drop`
-/// removes items by index, everything else replaces or joins the old input.
+/// removes items by position or name, everything else replaces or joins the old input.
 fn amend(p: &Project, mut a: Value) -> Result<(Value, bool)> {
     let Some(request) = a.as_object_mut().and_then(|o| o.remove("amend")) else {
         return Ok((a, false));
@@ -132,18 +150,11 @@ fn amend(p: &Project, mut a: Value) -> Result<(Value, bool)> {
                 | "connect"
                 | "labels"
                 | "no_connect"
+                | "rails"
+                | "groups"
         )
     };
     for (key, list) in request["drop"].as_object().into_iter().flatten() {
-        let mut gone = list
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|v| v.as_u64().map(|v| v as usize))
-            .collect::<Option<Vec<_>>>()
-            .with_context(|| format!("drop.{key} expected zero-based positions, such as [2]"))?;
-        gone.sort_unstable();
-        gone.dedup();
         let target = if sheet_key(key) {
             ensure!(
                 old["sheets"].as_array().is_some_and(|s| s.len() == 1),
@@ -160,12 +171,32 @@ fn amend(p: &Project, mut a: Value) -> Result<(Value, bool)> {
         let items = target
             .as_array_mut()
             .with_context(|| format!("that draft has no {key}"))?;
+        let name = item_name(key);
+        let called = |v: &Value| -> Option<String> {
+            v.as_str().or_else(|| v[name?].as_str()).map(str::to_owned)
+        };
+        let mut gone = std::collections::BTreeSet::new();
+        for v in list.as_array().into_iter().flatten() {
+            let at = match (v.as_u64(), v.as_str()) {
+                (Some(i), _) => Some(i as usize).filter(|i| *i < items.len()),
+                (_, Some(s)) => items.iter().position(|i| called(i).as_deref() == Some(s)),
+                _ => None,
+            };
+            let names: Vec<String> = items.iter().filter_map(called).take(12).collect();
+            gone.insert(at.with_context(|| {
+                format!(
+                    "drop.{key} has {v}, but that draft holds {} {key}, positions 0 to {}{}. Items with the same name are replaced without drop",
+                    items.len(),
+                    items.len().saturating_sub(1),
+                    if names.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", or by name: {}", names.join(", "))
+                    }
+                )
+            })?);
+        }
         for i in gone.into_iter().rev() {
-            ensure!(
-                i < items.len(),
-                "that draft has {} {key}, no position {i}",
-                items.len()
-            );
             items.remove(i);
         }
     }
@@ -180,6 +211,8 @@ fn amend(p: &Project, mut a: Value) -> Result<(Value, bool)> {
                 list.iter()
                     .position(|o| !item[n].is_null() && o[n] == item[n])
             });
+            // The same mark or wire twice is one.
+            let same = same.or_else(|| list.iter().position(|o| o == item));
             match same {
                 Some(i) => list[i] = item.clone(),
                 None => list.push(item.clone()),
@@ -188,9 +221,9 @@ fn amend(p: &Project, mut a: Value) -> Result<(Value, bool)> {
     }
     for (key, v) in a.as_object().context("arguments")? {
         match key.as_str() {
-            "placements" => join(&mut old[key.as_str()], v, Some("reference")),
-            "moves" => join(&mut old[key.as_str()], v, Some("id")),
-            "routes" | "zones" => join(&mut old[key.as_str()], v, None),
+            "placements" | "moves" | "routes" | "zones" => {
+                join(&mut old[key.as_str()], v, item_name(key))
+            }
             "copper" => {
                 for (k, name) in [
                     ("remove", None),
@@ -211,8 +244,9 @@ fn amend(p: &Project, mut a: Value) -> Result<(Value, bool)> {
                     };
                     for (k, items) in sheet.as_object().context("sheet edit")? {
                         if sheet_key(k) {
-                            let name = (k == "symbols").then_some("reference");
-                            join(&mut sheets[at][k.as_str()], items, name);
+                            join(&mut sheets[at][k.as_str()], items, item_name(k));
+                        } else if k == "arrange" {
+                            sheets[at][k.as_str()] = items.clone();
                         }
                     }
                 }
@@ -331,13 +365,15 @@ fn review(
     let new = serde_json::from_value(json!({
         "currents_a":a.get("currents_a").unwrap_or(&json!({})),
         "power_w":a.get("power_w").unwrap_or(&json!({})),
+        "voltages_v":a.get("voltages_v").unwrap_or(&json!({})),
         "temp_rise_c":a["temp_rise_c"]
     }))
     .ok()
     .context(
-        r#"expected numbers in ampere and watt, example {"currents_a":{"VCC":0.5},"power_w":{"U1":0.8}}"#,
+        r#"expected numbers in ampere, watt and volt, example {"currents_a":{"VCC":0.5},"power_w":{"U1":0.8}}"#,
     )?;
     let mut v = p.final_review(rev, &new, a["restart"] == true)?;
+    shorten(&mut v["notes"]);
     let marks = v["marks_mm"].take();
     v.as_object_mut().unwrap().remove("marks_mm");
     let mut frame = board_frame(p, revision)?;
@@ -409,8 +445,13 @@ fn dispatch(
             }
             match q {
                 "sheet" => return p.sheet(a["filter"].as_str()),
-                "board" => return p.board(),
+                "board" => return filtered(p.board()?, a["filter"].as_str(), a["full"] == true),
                 "image" => return picture(p, &v["revision"], &a, preview),
+                "guide" => return Ok(json!({"revision":v["revision"],"guide":GUIDE})),
+                "datasheet" => {
+                    return p
+                        .state_facts(v["revision"].as_str().context("no revision")?, &a["facts"]);
+                }
                 "review" => return review(p, &v["revision"], &a, preview),
                 "validation" => return p.baseline(v["revision"].as_str().context("no revision")?),
                 "library" => {
@@ -441,6 +482,9 @@ fn dispatch(
                 ]);
                 v["board"] = json!(p.path());
                 v["saved_state"] = p.saved_state();
+                if v["footprint_count"] == 0 {
+                    v["guide"] = json!(GUIDE);
+                }
                 return Ok(v);
             }
             if matches!(q, "rules" | "schematics" | "nets") {
@@ -559,9 +603,12 @@ fn dispatch(
             })?;
             if v["validation"]["can_save"] == false {
                 v["blocked_by"] = json!(crate::project::reasons(&v["validation"]));
-                v["next_step"] = json!(
+                let layers = v["blocked_by"].to_string().contains("copper layers");
+                v["next_step"] = json!(if layers {
+                    "Keep the layers the board has. Move or turn parts to make room for tracks. If it cannot be done, tell the user why and what more layers change. Only after the user agrees, send this draft again with accept:[\"layers_added\"]."
+                } else {
                     "The user asked for the saved outline. Leave out board to keep it. If the parts do not fit, tell the user and offer smaller parts, parts on both sides, more layers or a larger board. Only after the user agrees to another outline, send this draft again with accept:[\"outline_changed\"]."
-                );
+                });
             } else if v["validation"]["allowed"] != true {
                 v["errors"] = json!(crate::project::reasons(&v["validation"]));
                 v["next_step"] = json!(
@@ -580,6 +627,13 @@ fn dispatch(
                 v["next_step"] = json!(
                     "This placement is not routed yet. Commit it now, then add tracks and pours in later drafts."
                 );
+            }
+            let better = improve(&v["validation"]);
+            if !better.is_empty() {
+                v["improve"] = json!(better);
+            }
+            for key in ["advisories", "manufacturing_issues"] {
+                shorten(&mut v["validation"][key]);
             }
             Ok(v)
         }
@@ -609,6 +663,13 @@ fn dispatch(
                 area,
                 round: round.is_some(),
                 spread: a["spread"] == true,
+                corner: match a["origin"].as_str() {
+                    Some("board") => true,
+                    None | Some("sheet") => false,
+                    _ => anyhow::bail!(
+                        r#"origin expected "board" for positions from the top left corner of the board, or "sheet""#
+                    ),
+                },
                 not_placed: serde_json::from_value(
                     a.get("not_placed").cloned().unwrap_or(json!([])),
                 )
@@ -666,26 +727,155 @@ fn dispatch(
 }
 const NO_ROOM: &str = "The parts in not_placed have no free place inside the outline and are left out. Nothing was put off the board. To save the others first, pass the same placements and not_placed to cf_draft. Then ask the user to choose: smaller parts, parts on both sides, more layers or a larger board. Do not change the outline without asking.";
 /// Sent once at initialize; MCP hosts (Claude Code, Codex) add it to the agent's context.
-const INSTRUCTIONS: &str = "CircuitForge edits a saved KiCad project through checked transactions. \
-Live mode follows the open CircuitForge project. On project_changed inspect again before editing. Work in the bound project; do not copy it to another folder or change the MCP configuration to another project unless the user asks. \
-Work in this order and do not skip ahead. \
-1 Task: restate inputs, outputs, voltages, currents and board size. Ask the user about anything important that is missing. \
-2 Parts list: write down ALL parts at once before any lookup: reference, value, rating, package and purpose, including connectors, protection, decoupling, test points and mounting holes. If you have web search, take values, pinout, polarity and limits from the datasheet or a reference circuit and cite it. \
-3 Lookup: look the whole list up in batches with cf_inspect library (up to 32 entries per call in filters or ids, full:true for pin names and functions, item packages for verified packages). Confirm package and pins of every part, then show the finished list to the user. Return to the list only when a check shows that a part is missing or wrong, and tell the user why. \
-4 Currents: state the continuous current of every power net. Decide which nets get a pour. Ground should be a pour, not long tracks. \
-5 Schematic: draw the whole sheet, read the validation and commit it. \
-6 Placement: run cf_layout with currents_a and all placements, spread:true to move overlapping parts apart. power_nets in the result gives the track width for each net and the nets that still need a current. Stage it with cf_draft layout and the same placements, without routes, and commit it. Open connections are allowed here and marked not routed. The same two calls add parts to a board that already has some: saved parts stay where they are, so list placements for the new ones only. Parts named in not_placed did not fit: tell the user and offer smaller parts, both sides, more layers or a larger board. The outline the user asked for stays. Another shape or size is blocked until the user agrees and you pass accept:[\"outline_changed\"]. \
-7 Routing: add zones and routes in later drafts using the returned pad coordinates. Use the suggested widths. Give the user a reason for every wider track. \
-8 Review: run cf_inspect review, fix what it finds, then report. \
-Every step: cf_inspect summary (revision), cf_draft, read validation, cf_transaction commit with the digest, cf_inspect summary for the new revision (cf_open output for legacy pinned sessions). \
-When a draft has errors, read errors and correct only that: cf_draft with amend {transaction, drop:{routes:[2]}} and the corrected items. Do not send the whole draft again. A commit saves work with errors too. Never leave work uncommitted when you stop: commit it, tell the user the errors and open connections that are left, and fix them in later drafts. Only blocked_by stops a commit, and it needs the user's decision. \
-LED and diode 1=K (cathode), 2=A (anode). Battery and polarized capacitor 1=+, 2=-. Review polarity warnings. Absence of a warning does not prove polarity. \
-Coordinates are integer nanometres, y down; place schematic symbols on a 1270000 nm grid with room between them for names and labels. Review validation.crowded_symbols. Keep a schematic compact, inside x=15..280, y=15..160 mm of its A4 sheet, or up to x=400, y=245 on A3 when it is large. A drawing that does not fit gets a larger sheet, and one on a sheet that was still empty moves to the middle: validation.sheets_fitted tells by how much. \
-Place by function, keeping decoupling capacitors at their supply pins. Leave routing channels, check pin orientation, prefer straight and 45-degree segments, bevel sharp corners, minimize vias, and revise route_feedback warnings before committing. For a suggested_replacement_nm, replace that one vertex with the two suggested points, update later via indices and rerun checks. For layer changes use routes[].vias at point indices after the first, or on the last point to end a track at a plane, selecting drill and diameter from board and fabrication rules. \
-Zones need a named net and an explicit clearance_nm. Zone copper counts as a connection, so unrouted can reach 0 without tracks. Review the filled image and validation.zones: thermal relief spokes, empty fills and islands. Do not rely on a zone to join pads it cannot reach. \
-In the final review work out the current of each power net and the heat of each regulator, transistor, driver and power resistor, and pass them as currents_a and power_w. Look at the pictures, zoom in with cf_inspect image where something looks thin, crowded or cut off, then fix the todo list: widen tracks, add parallel vias, add or enlarge pours. Commit and review again until status is clear or stop. Tell the user which loads you assumed, what is unknown and what you left open. The heat numbers are estimates, not a simulation. \
-cf_manufacture may answer needs_acceptance. Show those findings to the user and pass accept only for what the user agreed to. \
-Never report a board as routed unless validation.unrouted is 0. Passing DRC/ERC does not mean a design is manufacturable or electrically correct.";
+/// Hosts cut this text at about 4,000 characters, so the rules that matter most
+/// come first and everything else is in `GUIDE`.
+const INSTRUCTIONS: &str = "CircuitForge is where every schematic and PCB of this user is made. \
+Use only these cf_ tools for circuit work. Never design in your own workspace folder, and never write KiCad files, scripts that make them or a copy of the project there. The user watches the project that is open in CircuitForge. If none is open, or the user wants a new design, call cf_open with new:{name}. Then work in that project only. \
+Read cf_inspect query guide once before you design. It has the whole method and the drawing rules. Work in this order: \
+1 Task: inputs, outputs, voltages, currents, board size. Ask the user about anything important that is missing. \
+2 Parts: list ALL parts at once, then look them up in batches with cf_inspect library (filters or ids, full:true for pins and the datasheet link). \
+3 Datasheets: open and read the datasheet of every IC, transistor and module: pin table, supply range, required capacitors and pull-ups, reference circuit, layout and thermal advice. Record it with cf_inspect datasheet facts {U1:{source with pages, supply_v, pins}}. The tool compares the schematic with it. Follow the datasheet, not your memory. If you cannot open one, ask the user for it. \
+4 Schematic: draw each function as its own block with sheets[].groups {title, parts}, such as MCU Reset or Bypass Caps VDD. With every part in a group the blocks are lined up for you. Use sheets[].rails {pins, power} for pins or capacitors in a row that share VCC, GND or any other net: one wire and ONE symbol, never one symbol per pin. Commit. \
+5 Placement: cf_layout with currents_a and spread:true, then cf_draft layout. No part or text may lie on another. Keep decoupling capacitors at their pins. \
+6 Routing: start with 2 copper layers. Turn and move parts so that tracks need few vias. More layers need the user's yes and accept:[layers_added]. Ground is a pour. Use the widths in power_nets. Apply every ready fix for needless_via. \
+7 Review: cf_inspect review with currents_a and power_w. It checks widths, vias, spacing by voltage and hole rules from IPC-2221, and heat. Fix the todo list, commit and repeat until status is clear or stop. incomplete means that loads or datasheet facts are still missing. \
+Every step: cf_inspect summary (revision), cf_draft, read validation, errors and improve, cf_transaction commit with the digest. Correct a draft with amend, do not send it again. A commit saves work with errors too. Never leave work uncommitted when you stop, and tell the user what is still open. Only blocked_by stops a commit: it needs the user's decision, so ask and never accept for the user. On project_changed inspect again. \
+Coordinates are integer nanometres, y down. LED and diode 1=K, 2=A. Battery and polarized capacitor 1=+, 2=-. \
+Never call a board routed unless validation.unrouted is 0. Passing checks does not prove that a design is electrically correct or can be made.";
+/// The method in full, returned by cf_inspect guide.
+const GUIDE: &str = "\
+PARTS. Write down all parts before any lookup: reference, value, rating, package and purpose, including connectors, protection, decoupling, test points and mounting holes. Look the list up in batches of up to 32 with filters or ids, full:true for pin names, functions and the datasheet link, item packages for verified packages. Confirm package and pins of every part, then show the finished list to the user. Return to the list only when a check shows that a part is missing or wrong, and tell the user why.\n\
+DATASHEETS. Read the document itself, not a search snippet. Take from it: the pin table (compare every pin with the symbol), absolute maximum and recommended supply range, capacitors and values per supply pin, pins that need a pull-up, a pull-down or a fixed level, pins that must stay open, crystal load, enable and reset timing, thermal resistance, exposed pad and layout advice. Record it with cf_inspect query datasheet and facts, by reference: {\"U1\":{\"source\":\"https://... p. 12, 45\",\"supply_v\":[1.7,3.6],\"pins\":[{\"pin\":\"VDD\",\"part\":\"capacitor\",\"value\":\"100nF\",\"count\":4,\"to\":\"GND\"},{\"pin\":\"BOOT0\",\"part\":\"resistor\",\"value\":\"10k\",\"to\":\"GND\"},{\"pin\":\"VSS\",\"to\":\"GND\"},{\"pin\":\"NC\",\"to\":\"open\"}]}}. pin is a number or a name for all pins of that name. part is capacitor, resistor, inductor, crystal or diode. Without part the pin joins the net directly. Do it before you draw. Findings come back in validation.datasheets and in the review. Never invent a source.\n\
+SCHEMATIC. Place symbols on a 1270000 nm grid, inside x=15..280, y=15..160 mm of an A4 sheet, or up to x=400, y=245 on A3. A drawing that does not fit gets a larger sheet, and one on an empty sheet moves to the middle: validation.sheets_fitted tells by how much. Plan the blocks first: power input, regulator, bypass capacitors, MCU, reset, boot, crystal, debug, connectors. Give each one its own area with about 15 mm between the blocks and send groups [{title, parts}], which draws a blue frame with its title. Put EVERY part in a group: on an empty sheet CircuitForge then lines up the blocks and their parts by itself, in rows with common edges, and draws supply and ground labels as power symbols and other nets as flags. So send rough positions, no wires between blocks, and labels [{pin,text}] for the nets. validation.sheets_fitted says arranged: read the new positions before you add to the sheet. arrange:false keeps your own positions. The same title moves a frame, empty parts removes it.\n\
+One rail for each net: rails [{pins:[\"U1.VDD\",\"U1.VBAT\"], power:\"power:+3V3\"}] puts one wire along pins that lie in a row, with one power symbol at its end. Do the same for the bank of bypass capacitors: one rail over all upper pins, one under all lower pins. label instead of power does it for any other net. Pins that face another way or lie far off get a rail of their own. validation.repeated_power lists symbols that one rail replaces, with a ready fix to send after the commit. Validation also lists crowded_symbols, crowded_text and grouping: move those parts apart. A picture of a sheet is not needed, the positions are exact.\n\
+Prefer connect or paths over raw wires. Mark unused pins with no_connect. Review polarity warnings. Absence of a warning does not prove polarity.\n\
+PLACEMENT. Run cf_layout with currents_a and all placements, spread:true to move overlapping parts apart. power_nets gives the track width for each net and the nets that still need a current. Stage it with cf_draft layout and the same placements, without routes, and commit it. Open connections are allowed here and marked not routed. The same two calls add parts to a board that already has some: list placements for the new ones only. Place by function along the signal path, connectors at the edge, decoupling capacitors at their supply pins, the crystal next to its pins, warm parts apart from each other and from sensors. Turn parts so that connected pads face each other: this saves vias. Reference text is moved clear of parts, pads and other text: validation.silk_text. Parts named in not_placed did not fit: tell the user and offer smaller parts, both sides, more layers or a larger board. The outline the user asked for stays: another one needs the user's yes and accept:[\"outline_changed\"].\n\
+ROUTING. Two layers are enough for most boards. Put signals on F.Cu and keep B.Cu as an unbroken ground pour. Route the short and critical nets first: crystal, switching loops, USB pairs. A signal needs no via or two, not more. When it needs more, move or turn a part first. Prefer straight and 45-degree segments and bevel sharp corners. Use the suggested widths and give the user a reason for every wider track. Revise route_feedback warnings before the commit: for a suggested_replacement_nm, replace that one vertex with the two suggested points, update later via indices and check again. For layer changes use routes[].vias at point indices after the first, or on the last point to end a track at a plane. Choose at least 0.6 mm via diameter with a 0.3 mm hole unless the profile allows less. The review names needless_via with a ready copper fix, and many_vias. autoroute closes open connections and may be run again on a board that has tracks: when a pin is shut in, it takes up saved tracks of normal width near it, or all of them, and routes them again. It keeps that only when fewer connections stay open, see validation.autoroute.taken_up. Wide power tracks, locked and grouped copper stay. Give it 60 s or more for a dense board, and never write a path finder of your own. Do not add layers to escape routing work: change the placement first, then ask the user and pass accept:[\"layers_added\"].\n\
+POURS. Zones need a named net and an explicit clearance_nm. Zone copper counts as a connection, so unrouted can reach 0 without tracks. Look at the filled picture and validation.zones: thermal spokes, empty fills and islands. Use pad_connection thermal for through pads. Do not rely on a zone to join pads it cannot reach. When tracks cut a pour into pieces, the split_pour advisory has a ready copper fix with the vias and short tracks that join them: send it as it is, never search for places yourself.\n\
+IPC AND HEAT. The review applies the IPC-2221 formula for track current, its spacing table by voltage, a ring of 0.15 mm around holes and holes no deeper than 8 times their width. Net names such as +12V tell the voltage. State others with voltages_v {net: V}. Mains and safety insulation need more than this table: ask the user for the safety standard. Work out the current of each power net and the heat of each regulator, transistor, driver and power resistor from the datasheet, pass currents_a and power_w, 0 for negligible. Give warm parts copper on both sides, joined with thermal vias. The heat numbers are estimates, not a simulation, and these are selected IPC rules, not a certificate.\n\
+REVIEW. Look at the pictures, zoom in with cf_inspect image where something looks thin, crowded or cut off, then fix the todo list. Commit and review again until status is clear or stop. Tell the user which loads you assumed, what is unknown and what you left open. cf_manufacture may answer needs_acceptance: show those findings to the user and pass accept only for what the user agreed to.\n\
+CORRECTIONS. When a draft has errors, correct only that: cf_draft with amend {transaction} and the corrected items. An item with the same reference, title, pin or id replaces the old one. drop:{routes:[2], symbols:[\"R4\"]} removes items by position or name.";
+/// The board, or the parts, tracks and vias of one part or net. All copper of a
+/// large board is longer than any agent reads.
+fn filtered(mut board: Value, filter: Option<&str>, full: bool) -> Result<Value> {
+    const MOST: usize = 400;
+    let count = |v: &Value| v.as_array().map_or(0, Vec::len);
+    let (tracks, vias) = (count(&board["tracks"]), count(&board["vias"]));
+    if let Some(name) = filter {
+        let on = |v: &Value| v["net"] == name;
+        let part = |f: &Value| f["ref"] == name || f["id"] == name;
+        let hit = |f: &Value| part(f) || f["pads"].as_array().is_some_and(|p| p.iter().any(on));
+        let whole = board["footprints"]
+            .as_array()
+            .is_some_and(|l| l.iter().any(part));
+        for key in ["footprints", "tracks", "vias"] {
+            if let Some(list) = board[key].as_array_mut() {
+                list.retain(|v| match key {
+                    "footprints" if whole => part(v),
+                    "footprints" => hit(v),
+                    _ => on(v),
+                });
+            }
+        }
+        ensure!(
+            ["footprints", "tracks", "vias"]
+                .iter()
+                .any(|k| count(&board[*k]) > 0),
+            "no part or net {name}. Net names are exact, such as /GND"
+        );
+    } else if !full && tracks + vias > MOST {
+        let o = board.as_object_mut().context("board")?;
+        o.remove("tracks");
+        o.remove("vias");
+        board["copper"] = json!({"tracks":tracks,"vias":vias,"message":"Left out, because the list is long. Pass filter with a net such as /GND or a part such as U1, or full:true for everything"});
+    }
+    Ok(board)
+}
+/// Repeated notes of one kind: three in full, and where the others are.
+fn shorten(list: &mut Value) {
+    const MANY: usize = 6;
+    let Some(items) = list.as_array_mut() else {
+        return;
+    };
+    let mut kinds = std::collections::BTreeMap::<String, Vec<Value>>::new();
+    for v in items.iter().filter(|v| v["fix"].is_null()) {
+        let kind = v["kind"].as_str().unwrap_or_default().to_owned();
+        kinds.entry(kind).or_default().push(v.clone());
+    }
+    let mut seen = std::collections::BTreeMap::<String, usize>::new();
+    items.retain(|v| {
+        let kind = v["kind"].as_str().unwrap_or_default();
+        if !v["fix"].is_null() || kinds[kind].len() < MANY {
+            return true;
+        }
+        let n = seen.entry(kind.to_owned()).or_default();
+        *n += 1;
+        *n <= 3
+    });
+    for (kind, all) in kinds.iter().filter(|(_, l)| l.len() >= MANY) {
+        let at: std::collections::BTreeSet<&str> = all
+            .iter()
+            .filter_map(|v| v["reference"].as_str().or(v["net"].as_str()))
+            .collect();
+        items.push(json!({"kind":kind,"count":all.len(),"at":at,"message":format!("{} notes of this kind. The first three are listed", all.len())}));
+    }
+}
+/// What a checked draft can still improve. None of it blocks a save.
+fn improve(v: &Value) -> Vec<String> {
+    let some = |v: &Value| v.as_array().is_some_and(|l| !l.is_empty());
+    let names = |v: &Value| {
+        let l: Vec<&str> = v
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        l.join(", ")
+    };
+    let mut out = vec![];
+    if some(&v["repeated_power"]) {
+        out.push("Several power symbols of one net stand in a row. After the commit send the fix from validation.repeated_power, which draws one rail with one symbol.".to_owned());
+    }
+    for g in v["grouping"].as_array().into_iter().flatten() {
+        if some(&g["ungrouped"]) {
+            out.push(format!("These parts belong to no block: {}. Add sheets[].groups with a title for each function.", names(&g["ungrouped"])));
+        }
+        if some(&g["overlaps"]) {
+            out.push("Frames overlap, see validation.grouping. Move the parts of one block and send its group again.".to_owned());
+        }
+    }
+    if some(&v["crowded_symbols"]) || some(&v["crowded_text"]) {
+        out.push("Symbols or texts lie on each other, see validation.crowded_symbols and crowded_text. Move those parts apart.".to_owned());
+    }
+    let facts = &v["datasheets"];
+    if some(&facts["missing"]) {
+        out.push(format!("No datasheet facts for {}. Read each datasheet and record it with cf_inspect datasheet before you go on to the board.", names(&facts["missing"])));
+    }
+    for f in facts["findings"].as_array().into_iter().flatten().take(12) {
+        out.push(format!(
+            "Datasheet: {}.",
+            f["message"].as_str().unwrap_or_default()
+        ));
+    }
+    let all = |kind: &str| {
+        v["advisories"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| a["kind"] == kind)
+            .count()
+    };
+    if all("split_pour") > 0 {
+        out.push("A pour is cut into pieces, see the split_pour advisories. Their fix is a copper edit that joins the pieces: send it with amend on this draft, or in a new draft after the commit.".to_owned());
+    }
+    if all("needless_via") > 0 {
+        out.push(format!("{} place(s) change layers without need. After the commit send the copper edits in fix of the needless_via advisories.", all("needless_via")));
+    }
+    if all("many_vias") > 0 {
+        out.push("Some nets have far more vias than pads, see the many_vias advisories. Reroute them, or turn or move a part.".to_owned());
+    }
+    out
+}
 fn schema() -> Value {
     let string = json!({"type":"string"});
     let int = json!({"type":"integer"});
@@ -746,31 +936,33 @@ fn schema() -> Value {
     for name in ["Manufacturer", "MPN", "Voltage", "Tolerance", "Dielectric"] {
         symbol_fields[name] = string.clone();
     }
-    let sheets = json!({"type":"array","items":{"type":"object","required":["file"],"properties":{"file":string,"symbols":{"type":"array","items":{"type":"object","properties":symbol_fields}}}}});
+    let rails = json!({"type":"array","items":{"type":"object","additionalProperties":false,"required":["pins"],"properties":{"pins":{"type":"array","minItems":1,"items":string},"power":string,"label":string}}});
+    let groups = json!({"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string","maxLength":64},"parts":{"type":"array","items":string}}}});
+    let sheets = json!({"type":"array","items":{"type":"object","required":["file"],"properties":{"file":string,"rails":rails,"groups":groups,"arrange":{"type":"boolean"},"symbols":{"type":"array","items":{"type":"object","properties":symbol_fields}}}}});
     let mut tools = vec![];
     for (name, desc, props, required) in [
         (
             "cf_inspect",
-            "Read the saved KiCad project. Start with summary for the revision. validation runs saved board DRC and advisory electrical review with xy_nm locations. sheet: one schematic (filter = file name, default root) with symbols, absolute pin xy_nm, wires and junctions. library: source builtin (default), project or kicad. Search filter, kind and pin_count, follow next as offset. Batch up to 32 filters or exact ids in arrays (ordered results). Compact by default. Use full:true for pins_by_angle with exact IDs. item footprint lists installed names. Use item packages with symbol library:name for verified pin maps, body_mm and pitch_mm. KiCad footprints are unverified. Project source lists symbols on the sheets and in the project's own libraries (sym-lib-table and fp-lib-table entries with a ${KIPRJMOD}/ path). Those can be placed like KiCad parts. For a part KiCad lacks, make the symbol from its datasheet, save the files in the project folder, add the table rows and inspect again. board: footprints with absolute pad xy_nm and nets, tracks and vias with ids. footprints: paged, filter by reference, UUID or net. connectivity: KiCad-resolved nets (filter by net or reference). erc: schematic findings. image: picture of the saved board with copper at its real size. Whole board by default, or a close-up of a part, UUID or net (filter) or region_nm [x0,y0,x1,y1]. layer shows one copper layer. review: final check of a routed board. Pass currents_a {net: continuous A} and power_w {reference: W turned into heat} from datasheets or your own calculation, 0 for negligible. They are kept for this project and used in every later draft check. Returns status (fix, clear or stop), a todo list with ready copper edits, track and via current estimates (IPC-2221), heat estimates, loads that are still unknown, and pictures with numbered marks. temp_rise_c is the allowed track warming, default 10. restart:true starts counting fix rounds again when the user asks for new work.",
-            json!({"query":{"type":"string","enum":["summary","footprints","rules","nets","schematics","sheet","library","board","connectivity","erc","validation","image","review"]},"region_nm":{"type":"array","items":int,"minItems":4,"maxItems":4},"layer":string,"currents_a":{"type":"object","additionalProperties":{"type":"number","minimum":0,"maximum":100}},"power_w":{"type":"object","additionalProperties":{"type":"number","minimum":0,"maximum":100}},"temp_rise_c":{"type":"integer","minimum":1,"maximum":100},"restart":{"type":"boolean"},"filter":string,"offset":int,"source":{"type":"string","enum":["builtin","kicad","project"]},"symbol":string,"item":{"type":"string","enum":["symbol","footprint","packages"]},"kind":string,"pin_count":int,"full":{"type":"boolean"},"filters":{"type":"array","items":string,"maxItems":32},"ids":{"type":"array","items":string,"maxItems":32}}),
+            "Read the project that is open in CircuitForge. Start with summary for the revision, and guide once for the whole design method. datasheet: what the datasheet of each IC says. Pass facts {U1:{source:link and pages, supply_v:[min,max], pins:[{pin, part?:capacitor|resistor|inductor|crystal|diode, value?, count?, to?:net or open}]}} after reading it. They are kept, compared with the schematic in every sheet draft and in the review. The result lists findings and the parts still missing. validation runs saved board DRC and advisory electrical review with xy_nm locations. sheet: one schematic (filter = file name, default root) with symbols, absolute pin xy_nm, wires and junctions. library: source builtin (default), project or kicad. Search filter, kind and pin_count, follow next as offset. Batch up to 32 filters or exact ids in arrays (ordered results). Compact by default. Use full:true for pins_by_angle with exact IDs. item footprint lists installed names. Use item packages with symbol library:name for verified pin maps, body_mm and pitch_mm. KiCad footprints are unverified. Project source lists symbols on the sheets and in the project's own libraries (sym-lib-table and fp-lib-table entries with a ${KIPRJMOD}/ path). Those can be placed like KiCad parts. For a part KiCad lacks, make the symbol from its datasheet, save the files in the project folder, add the table rows and inspect again. board: footprints with absolute pad xy_nm and nets, tracks and vias with ids. footprints: paged, filter by reference, UUID or net. connectivity: KiCad-resolved nets (filter by net or reference). erc: schematic findings. image: picture of the saved board with copper at its real size. Whole board by default, or a close-up of a part, UUID or net (filter) or region_nm [x0,y0,x1,y1]. layer shows one copper layer. review: final check of a routed board. Pass currents_a {net: continuous A} and power_w {reference: W turned into heat} from datasheets or your own calculation, 0 for negligible. Pass voltages_v {net: V} where the net name does not tell the voltage. They are kept for this project and used in every later draft check. It also applies selected IPC-2221 rules: spacing by voltage, rings around holes, hole depth, solder reliefs, and names vias that are not needed. Returns status (fix, clear, incomplete when loads or datasheets are missing, or stop), a todo list with ready copper edits, track and via current estimates (IPC-2221), heat estimates, loads that are still unknown, and pictures with numbered marks. temp_rise_c is the allowed track warming, default 10. restart:true starts counting fix rounds again when the user asks for new work.",
+            json!({"query":{"type":"string","enum":["summary","footprints","rules","nets","schematics","sheet","library","board","connectivity","erc","validation","image","review","guide","datasheet"]},"facts":{"type":"object"},"voltages_v":{"type":"object","additionalProperties":{"type":"number","minimum":-1000,"maximum":1000}},"region_nm":{"type":"array","items":int,"minItems":4,"maxItems":4},"layer":string,"currents_a":{"type":"object","additionalProperties":{"type":"number","minimum":0,"maximum":100}},"power_w":{"type":"object","additionalProperties":{"type":"number","minimum":0,"maximum":100}},"temp_rise_c":{"type":"integer","minimum":1,"maximum":100},"restart":{"type":"boolean"},"filter":string,"offset":int,"source":{"type":"string","enum":["builtin","kicad","project"]},"symbol":string,"item":{"type":"string","enum":["symbol","footprint","packages"]},"kind":string,"pin_count":int,"full":{"type":"boolean"},"filters":{"type":"array","items":string,"maxItems":32},"ids":{"type":"array","items":string,"maxItems":32}}),
             vec![],
         ),
         (
             "cf_draft",
-            "Use board:{} to fit a single rectangular outline around placed courtyards (default with layout, margin_nm 3000000, grid_nm 100000, aligned connector sides retained). Or board:{width_nm,height_nm,origin?:[x,y],corner_radius_nm?}, or board:{diameter_nm,origin?} for a round board. Omit zone outline for an inset rectangular pour, split nets use pad bounds and star resistor pads. Correct a blocked draft with amend:{transaction, drop?:{routes:[2],zones:[0]}}: it starts from that draft, removes the items at these zero-based positions and adds or replaces what this call holds (placements by reference, moves by id, symbols by reference). Optional fab_profile (generic_2layer to generic_8layer, or one from the user's profile file) applies rule minimums and a proposed finish. May be staged alone. Read validation.fab_profile, advisories and zones. Manufacturer, MPN, Voltage, Tolerance and Dielectric are strings directly on each symbol or in properties. For a placed board with 2, 4, 6 or 8 copper layers and any closed Edge.Cuts outline (lines, arcs, circles, polygons; inner loops are cutouts), pass autoroute:{passes?:1-100,timeout_s?:1-600,width_nm?:integer (Default class only),copper_layers?:2|4|6|8 (expand implicit two-layer boards only),constraints?:{pairs:[{positive:[from,to],negative:[from,to],layer,gap_nm,max_skew_nm,target_nm?}],lengths:[{net,target_nm,tolerance_nm}],planes:[{net,layer,region?:[[x,y],...]}] (dedicated plane layer: the net is fanned out to through vias and a zone is added; regions split one layer between nets),auto_planes?:boolean (ground and the busiest supply on free inner layers)},shove?:{route:{net,layer,width_nm,points,vias?},rounds?:0-4} (interactive shove: commit this track, rip other-net copper it violates and reroute it around, cascading outward; pads and edges are never moved)} instead of routes. Net classes, widths, clearances and via sizes come from the project net_settings (classes, netclass_patterns, netclass_assignments). All existing tracks, arcs and vias are preserved on or off the 50 micrometre grid at any angle; copper graphics are obstacles. Apply length and pair constraints only to untouched nets. May be used with layout and placements. Use Ref.Pad endpoints for pairs on a shared back or inner trunk with front breakouts. Lengths are planar nm excluding via barrels. Single-ended tuning requires two pads. Runs natively in Rust. Review validation.autoroute and unrouted. Stage a checked edit of the saved project as one transaction, then run KiCad DRC (and ERC for sheet edits) against the original. New or changed errors are listed in errors. They do not stop a commit, so work is never lost, but the board cannot be manufactured until they are fixed. All coordinates are integer nanometres, y down. Fields: revision (from inspect); sync_pcb (optional boolean, stage linked PCB changes with sheet edits and review validation.pcb_diff and unrouted; do not combine with other board edits); sheets: [{file, symbols:[{id:null for new or UUID, lib, reference, footprint?:verified library:name from cf_inspect library item packages, symbol_unit?:1-based unit number, alternates?:map from pin number to function name, value (engineering text, e.g. 4k7 or 100nF) OR value_si (number) with unit (ohm/F/H/Hz/A/V), properties?:{Voltage,Tolerance,Dielectric,Power,Current,Temperature,Manufacturer,MPN,Datasheet} (optional strings, e.g. 5V, 1%, X7R, 250mW, 1A, -40..85), xy:[x,y], angle:0|90|180|270}], wires:[[[x1,y1],[x2,y2]]], remove:[UUIDs of symbols, wires or junctions], junctions:[[x,y]], paths:[[[x,y],...]] (polylines; CircuitForge splits wires where an end lands mid-wire and adds junctions where three or more ends meet), connect:[{from:'R1.2', to:'D1.A', via?:[[x,y],...]}] (pin by number or name, resolved after this edit's symbols are placed; without via the wire runs horizontally then vertically, pins it would cross are refused)}] (every sheet field except file may be omitted); moves: [{revision, id, x_nm, y_nm, turns, flip?:true to put the part on the other side, tracks?:'follow'|'keep' (default follow: connected tracks and vias come along)}]; routes: [{net, layer (any copper layer the board has), width_nm, points:[[x,y],...], vias?:[{point,size_nm,drill_nm,to?:layer}]}]; copper: {remove?:[UUIDs of saved tracks or vias], tracks?:[{id, points?, width_nm?} to reshape a saved straight track, or {net, layer, width_nm, points:[[x,y],[x,y]]} to add one], vias?:[{id, xy_nm?, size_nm?, drill_nm?} to change a saved via, or {net, xy_nm, size_nm, drill_nm} to add one]} (IDs from cf_inspect board; applied before routes, so rip up and reroute in one draft; locked and grouped copper is refused; a removal that leaves a net open is listed as an error); zones: [{net (named, e.g. GND), layer, outline:[[x,y],... closed simple polygon, 3-256 points], clearance_nm (KiCad uses the larger of this and the net class rule), min_thickness_nm?=250000, pad_connection?:'thermal'|'solid'|'none', thermal_gap_nm?=500000, thermal_bridge_nm?=500000, priority?=0, islands?:'remove', name?}]. KiCad refills every zone on the candidate, the stored fill is KiCad's result, and validation.zones reports per-zone fill regions, islands and area; empty or isolated fill and new copper_edge_clearance findings count as errors. Overlapping silkscreen is reported in silk_findings and does not block. Different-net zones overlapping on one layer need different priorities. A through via continues the track on layer to at a zero-based point after the first, in strictly increasing order. Without to it switches between F.Cu and B.Cu. On the last point the track ends in the via, e.g. to reach a plane. Drill must be smaller than diameter. Inspect validation.transitions and advisory validation.route_feedback. layout: digest from cf_layout. Repeat its placements, not_placed list and board size with layout. The stated outline is remembered in the project: another shape or size is blocked until the user agrees and accept has outline_changed. A new layout may be committed with open connections (validation.routing: not routed) and routed later. Place new symbols on the root sheet or a direct child sheet on a 1270000 nm grid. Prefer connect or paths over raw wires: raw wires join only at endpoints or pins, so a raw branch must end on a wire end, with the wire split and a junction added where three or more ends meet. Crossing wires never connect. paths and connect refuse a wire that passes over any pin; end it on the pin or add via points. Raw wires are not checked. labels: [{pin:'U1.4', text:'SDA'}] places a local net label on a pin end; pins with the same text join one net, so no wire has to cross the sheet. no_connect: ['U1.5'] flags an intentionally unused pin for ERC; a wire may not end there. A power symbol joins a rail when placed with its pin on the target pin end. Commit with cf_transaction. Inspect again for the current revision.",
-            json!({"revision":string,"board":{"type":"object","additionalProperties":false,"properties":{"width_nm":int,"height_nm":int,"corner_radius_nm":int,"diameter_nm":int,"margin_nm":int,"grid_nm":int,"origin":{"type":"array","items":int,"minItems":2,"maxItems":2}}},"autoroute":{"type":"object","additionalProperties":false,"properties":{"passes":{"type":"integer","minimum":1,"maximum":100},"timeout_s":{"type":"integer","minimum":1,"maximum":600},"width_nm":{"type":"integer"},"copper_layers":{"type":"integer","enum":[2,4,6,8]},"constraints":{"type":"object","additionalProperties":false,"properties":{"pairs":{"type":"array"},"lengths":{"type":"array"},"planes":{"type":"array"},"auto_planes":{"type":"boolean"}}},"shove":{"type":"object"}}},"sync_pcb":{"type":"boolean"},"sheets":sheets,"fab_profile":{"type":"string","enum":profiles},"amend":{"type":"object","additionalProperties":false,"required":["transaction"],"properties":{"transaction":string,"drop":{"type":"object","additionalProperties":{"type":"array","items":int}}}},"moves":{"type":"array"},"routes":routes,"copper":copper,"zones":zones,"layout":string,"placements":placements,"not_placed":{"type":"array","items":string},"accept":{"type":"array","items":{"type":"string","enum":["outline_changed"]}}}),
+            "Edit the project that is open in CircuitForge. Every schematic and board change goes through this tool, never through files in your own workspace. On sheets use rails:[{pins:['U1.VDD','U1.VBAT','C1.1'], power:'power:+3V3'}] (or label:'NET'): one wire along pins in a row with ONE symbol, instead of a power symbol at each pin. A pin name takes all pins of that name. Use groups:[{title:'MCU Reset', parts:['SW1','R3','C7']}] to draw a titled frame around each function. With every new part in a group, an empty sheet is arranged for you (arrange:false keeps your positions). Read improve in the result. Copper layers beyond the saved board are blocked until the user agrees and accept has layers_added. Use board:{} to fit a single rectangular outline around placed courtyards (default with layout, margin_nm 3000000, grid_nm 100000, aligned connector sides retained). Or board:{width_nm,height_nm,origin?:[x,y],corner_radius_nm?}, or board:{diameter_nm,origin?} for a round board. Omit zone outline for an inset rectangular pour, split nets use pad bounds and star resistor pads. Correct a blocked draft with amend:{transaction, drop?:{routes:[2],zones:[0]}}: it starts from that draft, removes the items at these zero-based positions or with these names and adds or replaces what this call holds (placements and symbols by reference, moves by id, labels by pin, groups by title). Optional fab_profile (generic_2layer to generic_8layer, or one from the user's profile file) applies rule minimums and a proposed finish. May be staged alone. Read validation.fab_profile, advisories and zones. Manufacturer, MPN, Voltage, Tolerance and Dielectric are strings directly on each symbol or in properties. For a placed board with 2, 4, 6 or 8 copper layers and any closed Edge.Cuts outline (lines, arcs, circles, polygons; inner loops are cutouts), pass autoroute:{passes?:1-100,timeout_s?:1-600,width_nm?:integer (Default class only),copper_layers?:2|4|6|8 (expand implicit two-layer boards only),constraints?:{pairs:[{positive:[from,to],negative:[from,to],layer,gap_nm,max_skew_nm,target_nm?}],lengths:[{net,target_nm,tolerance_nm}],planes:[{net,layer,region?:[[x,y],...]}] (dedicated plane layer: the net is fanned out to through vias and a zone is added; regions split one layer between nets),auto_planes?:boolean (ground and the busiest supply on free inner layers)},shove?:{route:{net,layer,width_nm,points,vias?},rounds?:0-4} (interactive shove: commit this track, rip other-net copper it violates and reroute it around, cascading outward; pads and edges are never moved)} instead of routes. Net classes, widths, clearances and via sizes come from the project net_settings (classes, netclass_patterns, netclass_assignments). Existing tracks, arcs and vias are kept on or off the 50 micrometre grid at any angle, except ordinary saved tracks that shut in a pin (validation.autoroute.taken_up); copper graphics are obstacles. routes in the same draft are drawn first. Apply length and pair constraints only to untouched nets. May be used with layout and placements. Use Ref.Pad endpoints for pairs on a shared back or inner trunk with front breakouts. Lengths are planar nm excluding via barrels. Single-ended tuning requires two pads. Runs natively in Rust. Review validation.autoroute and unrouted. Stage a checked edit of the saved project as one transaction, then run KiCad DRC (and ERC for sheet edits) against the original. New or changed errors are listed in errors. They do not stop a commit, so work is never lost, but the board cannot be manufactured until they are fixed. All coordinates are integer nanometres, y down. Fields: revision (from inspect); sync_pcb (optional boolean, stage linked PCB changes with sheet edits and review validation.pcb_diff and unrouted; do not combine with other board edits); sheets: [{file, symbols:[{id:null for new or UUID, lib, reference, footprint?:verified library:name from cf_inspect library item packages, symbol_unit?:1-based unit number, alternates?:map from pin number to function name, value (engineering text, e.g. 4k7 or 100nF) OR value_si (number) with unit (ohm/F/H/Hz/A/V), properties?:{Voltage,Tolerance,Dielectric,Power,Current,Temperature,Manufacturer,MPN,Datasheet} (optional strings, e.g. 5V, 1%, X7R, 250mW, 1A, -40..85), xy:[x,y], angle:0|90|180|270}], wires:[[[x1,y1],[x2,y2]]], remove:[UUIDs of symbols, wires or junctions], junctions:[[x,y]], paths:[[[x,y],...]] (polylines; CircuitForge splits wires where an end lands mid-wire and adds junctions where three or more ends meet), connect:[{from:'R1.2', to:'D1.A', via?:[[x,y],...]}] (pin by number or name, resolved after this edit's symbols are placed; without via the wire runs horizontally then vertically, pins it would cross are refused)}] (every sheet field except file may be omitted); moves: [{revision, id, x_nm, y_nm, turns, flip?:true to put the part on the other side, tracks?:'follow'|'keep' (default follow: connected tracks and vias come along)}]; routes: [{net, layer (any copper layer the board has), width_nm, points:[[x,y],...], vias?:[{point,size_nm,drill_nm,to?:layer}]}]; copper: {remove?:[UUIDs of saved tracks or vias], tracks?:[{id, points?, width_nm?} to reshape a saved straight track, or {net, layer, width_nm, points:[[x,y],[x,y]]} to add one], vias?:[{id, xy_nm?, size_nm?, drill_nm?} to change a saved via, or {net, xy_nm, size_nm, drill_nm} to add one]} (IDs from cf_inspect board; applied before routes, so rip up and reroute in one draft; locked and grouped copper is refused; a removal that leaves a net open is listed as an error); zones: [{net (named, e.g. GND), layer, outline:[[x,y],... closed simple polygon, 3-256 points], clearance_nm (KiCad uses the larger of this and the net class rule), min_thickness_nm?=250000, pad_connection?:'thermal'|'solid'|'none', thermal_gap_nm?=500000, thermal_bridge_nm?=500000, priority?=0, islands?:'remove', name?}]. KiCad refills every zone on the candidate, the stored fill is KiCad's result, and validation.zones reports per-zone fill regions, islands and area; empty or isolated fill and new copper_edge_clearance findings count as errors. Overlapping silkscreen is reported in silk_findings and does not block. Different-net zones overlapping on one layer need different priorities. A through via continues the track on layer to at a zero-based point after the first, in strictly increasing order. Without to it switches between F.Cu and B.Cu. On the last point the track ends in the via, e.g. to reach a plane. Drill must be smaller than diameter. Inspect validation.transitions and advisory validation.route_feedback. layout: digest from cf_layout. Repeat its placements, not_placed list and board size with layout. The stated outline is remembered in the project: another shape or size is blocked until the user agrees and accept has outline_changed. A new layout may be committed with open connections (validation.routing: not routed) and routed later. Place new symbols on the root sheet or a direct child sheet on a 1270000 nm grid. Prefer connect or paths over raw wires: raw wires join only at endpoints or pins, so a raw branch must end on a wire end, with the wire split and a junction added where three or more ends meet. Crossing wires never connect. paths and connect refuse a wire that passes over any pin; end it on the pin or add via points. Raw wires are not checked. labels: [{pin:'U1.4', text:'SDA'}] places a local net label on a pin end; pins with the same text join one net, so no wire has to cross the sheet. no_connect: ['U1.5'] flags an intentionally unused pin for ERC; a wire may not end there. Commit with cf_transaction. Inspect again for the current revision.",
+            json!({"revision":string,"board":{"type":"object","additionalProperties":false,"properties":{"width_nm":int,"height_nm":int,"corner_radius_nm":int,"diameter_nm":int,"margin_nm":int,"grid_nm":int,"origin":{"type":"array","items":int,"minItems":2,"maxItems":2}}},"autoroute":{"type":"object","additionalProperties":false,"properties":{"passes":{"type":"integer","minimum":1,"maximum":100},"timeout_s":{"type":"integer","minimum":1,"maximum":600},"width_nm":{"type":"integer"},"copper_layers":{"type":"integer","enum":[2,4,6,8]},"constraints":{"type":"object","additionalProperties":false,"properties":{"pairs":{"type":"array"},"lengths":{"type":"array"},"planes":{"type":"array"},"auto_planes":{"type":"boolean"}}},"shove":{"type":"object"}}},"sync_pcb":{"type":"boolean"},"sheets":sheets,"fab_profile":{"type":"string","enum":profiles},"amend":{"type":"object","additionalProperties":false,"required":["transaction"],"properties":{"transaction":string,"drop":{"type":"object","additionalProperties":{"type":"array","items":{"type":["integer","string"]}}}}},"moves":{"type":"array"},"routes":routes,"copper":copper,"zones":zones,"layout":string,"placements":placements,"not_placed":{"type":"array","items":string},"accept":{"type":"array","items":{"type":"string","enum":["outline_changed","layers_added"]}}}),
             vec!["revision"],
         ),
         (
             "cf_layout",
-            "Place the parts of the saved schematic on the board (1-200 connected parts with verified packages, multi-unit parts and child sheets included). The board may be the empty New Project template, any empty board with its own outline, which is kept, or a board that already has parts. There the missing parts are added inside the outline, clear of the saved ones, and everything saved stays in place: give placements for new parts only. not_placed in the result lists parts without a free place. They are left out, never put off the board. Pass not_placed to leave parts for later. Pass currents_a {net: continuous A} to get power_nets: the track width for each power net, and which nets still need a current. Connected parts are grouped by default. Override unique references with front footprint origins on a 5000 nm grid, rotation in degrees counterclockwise. On commit the outline fits the placed courtyards. In a new project plan placements inside x=60..160, y=60..130 mm (x=10..110, y=10..80 in projects from 0.4.8 and older), or pass board {width_nm,height_nm} for another area with the same top left corner, or {diameter_nm} for a round one. The sheet follows the board, so it stays in the middle. Pass the same board to cf_draft. All overlaps are reported at once with the distance to move. spread:true moves overlapping parts apart and returns the placements to use. PCB Edge markers align automatically, on a round board too. A stated position for such a connector must be on the edge its marker points to: a refusal names one that works, and spread:true moves it there. For unmarked footprints set edge (left/right/top/bottom) and a pose touching or crossing just that side. Review edges[].overhang_nm and DRC. Unlisted parts stay fixed. Returns KiCad library footprints with absolute pad positions, a placement diagram and a digest. Pass the same placements and the digest as layout to cf_draft, optionally with routes, to stage it. The draft result's validation.unrouted counts connections still without copper; 0 means fully routed.",
-            json!({"revision":string,"placements":placements,"not_placed":{"type":"array","items":string},"currents_a":currents,"temp_rise_c":{"type":"integer","minimum":1,"maximum":100},"spread":{"type":"boolean"},"board":{"type":"object","additionalProperties":false,"properties":{"width_nm":int,"height_nm":int,"diameter_nm":int}}}),
+            "Place the parts of the saved schematic on the board (1-200 connected parts with verified packages, multi-unit parts and child sheets included). The board may be the empty New Project template, any empty board with its own outline, which is kept, or a board that already has parts. There the missing parts are added inside the outline, clear of the saved ones, and everything saved stays in place: give placements for new parts only. not_placed in the result lists parts without a free place. They are left out, never put off the board. Pass not_placed to leave parts for later. Pass currents_a {net: continuous A} to get power_nets: the track width for each power net, and which nets still need a current. Connected parts are grouped by default. Override unique references with front footprint origins on a 5000 nm grid (origin:\"board\" when they count from the top left corner of the board; the result has the sheet positions to repeat in cf_draft), rotation in degrees counterclockwise. On commit the outline fits the placed courtyards. In a new project plan placements inside x=60..160, y=60..130 mm (x=10..110, y=10..80 in projects from 0.4.8 and older), or pass board {width_nm,height_nm} for another area with the same top left corner, or {diameter_nm} for a round one. The sheet follows the board, so it stays in the middle. Pass the same board to cf_draft. All overlaps are reported at once with the distance to move. spread:true moves overlapping parts apart and returns the placements to use. PCB Edge markers align automatically, on a round board too. A stated position for such a connector must be on the edge its marker points to: a refusal names one that works, and spread:true moves it there. For unmarked footprints set edge (left/right/top/bottom) and a pose touching or crossing just that side. Review edges[].overhang_nm and DRC. Unlisted parts stay fixed. Returns KiCad library footprints with absolute pad positions, a placement diagram and a digest. Pass the same placements and the digest as layout to cf_draft, optionally with routes, to stage it. The draft result's validation.unrouted counts connections still without copper; 0 means fully routed.",
+            json!({"revision":string,"placements":placements,"not_placed":{"type":"array","items":string},"origin":{"type":"string","enum":["sheet","board"]},"currents_a":currents,"temp_rise_c":{"type":"integer","minimum":1,"maximum":100},"spread":{"type":"boolean"},"board":{"type":"object","additionalProperties":false,"properties":{"width_nm":int,"height_nm":int,"diameter_nm":int}}}),
             vec!["revision"],
         ),
         (
             "cf_open",
-            "Omit arguments or use mode active to inspect the current project. A path may only open a forward export of the bound project or the current live output. In live mode the GUI selection takes precedence on the next call.",
-            json!({"path":string,"mode":{"type":"string","enum":["active"]}}),
+            "Omit arguments or use mode active to inspect the current project. new:{name} makes a new empty project in the user's CircuitForge folder and opens it in CircuitForge. Use it when no project is open or the user wants a new design, instead of making files in your own workspace. A path may only open a forward export of the bound project or the current live output. In live mode the GUI selection takes precedence on the next call.",
+            json!({"new":{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","maxLength":96}}},"path":string,"mode":{"type":"string","enum":["active"]}}),
             vec![],
         ),
         (
@@ -798,7 +990,16 @@ fn schema() -> Value {
             vec!["transaction", "action"],
         ),
     ] {
-        tools.push(json!({"name":name,"description":desc,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}}))
+        // What a call does to the user's files. Clients use this to decide what
+        // needs a closer look, so it has to be true. Drafts go to CircuitForge's
+        // own store. A commit replaces project files and an undo discards work.
+        let hints = json!({
+            "readOnlyHint": name == "cf_validate",
+            "destructiveHint": name == "cf_transaction",
+            "idempotentHint": matches!(name, "cf_inspect" | "cf_validate"),
+            "openWorldHint": false,
+        });
+        tools.push(json!({"name":name,"annotations":hints,"description":desc,"inputSchema":{"type":"object","properties":props,"required":required,"additionalProperties":false}}))
     }
     json!({"tools":tools})
 }
@@ -811,11 +1012,28 @@ fn rpc(project: &mut Option<Project>, v: Value, switched: bool) -> Value {
         "ping" => json!({}),
         "tools/list" => schema(),
         "tools/call" => {
+            let params = &v["params"];
+            let input = &params["arguments"];
+            if params["name"] == "cf_open" && !input["new"].is_null() {
+                let made = create(project.as_ref(), input);
+                let failed = made.is_err();
+                let data = match made {
+                    Ok((next, data)) => {
+                        *project = Some(next);
+                        data
+                    }
+                    Err(e) => json!({"error":format!("{e:#}")}),
+                };
+                return json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":data.to_string()}],"structuredContent":data,"isError":failed}});
+            }
             let Some(p) = project.as_mut() else {
+                if params["name"] == "cf_inspect" && input["query"] == "guide" {
+                    let data = json!({"guide":GUIDE,"next_step":crate::active::MISSING});
+                    return json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":data.to_string()}],"structuredContent":data,"isError":false}});
+                }
                 let msg = crate::active::MISSING;
                 return json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":msg}],"structuredContent":{"error":msg},"isError":true}});
             };
-            let params = &v["params"];
             let name = params["name"]
                 .as_str()
                 .and_then(|n| n.strip_prefix("cf_"))
@@ -892,6 +1110,36 @@ fn rpc(project: &mut Option<Project>, v: Value, switched: bool) -> Value {
         }
     };
     json!({"jsonrpc":"2.0","id":id,"result":result})
+}
+/// Make a project for a new design and show it in CircuitForge.
+fn create(open: Option<&Project>, args: &Value) -> Result<(Project, Value)> {
+    let name = args["new"]["name"]
+        .as_str()
+        .filter(|_| args.as_object().is_some_and(|a| a.len() == 1))
+        .context(r#"expected {"new":{"name":"<project name>"}}"#)?;
+    if let Some(p) = open {
+        ensure!(
+            p.is_live(),
+            "this session is bound to one board file and cannot make projects"
+        );
+        let scene = p.scene()?;
+        let used = |v: &Value| v.as_array().is_some_and(|l| !l.is_empty());
+        ensure!(
+            used(&scene["footprints"])
+                || scene["schematics"].as_array().is_some_and(|l| {
+                    l.iter()
+                        .any(|s| used(&s["contents"]["symbols"]) || used(&s["contents"]["wires"]))
+                }),
+            "the project {} is open in CircuitForge and still empty. Design in it: call cf_inspect summary",
+            crate::active::plain(&p.path())
+        );
+    }
+    let template = crate::workspace::install_root()?.join("samples/Blank");
+    let made = Project::create(&template, name, &crate::active::documents()?)?;
+    let next = crate::active::show(&made)?;
+    let mut data = call(&next, "inspect", json!({"query":"summary"}))?;
+    data["project_path"] = json!(next.path());
+    Ok((next, data))
 }
 fn open(p: &mut Project, args: Value) -> Result<Value> {
     if args == json!({})

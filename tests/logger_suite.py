@@ -43,7 +43,7 @@ def invoke(board, operation, payload=None):
 
 def checked_draft(board, autoroute, label):
     revision = invoke(board, "inspect")["revision"]
-    draft = invoke(board, "draft", {"revision": revision, "autoroute": autoroute})
+    draft = invoke(board, "draft", {"revision": revision, "autoroute": autoroute, "accept": ["layers_added"]})
     v = draft["validation"]
     summary = {
         "label": label,

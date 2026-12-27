@@ -238,6 +238,15 @@ fn window_command(action: &str, title: &str, inner: (i32, i32)) -> Value {
 fn window_command(_: &str, _: &str, _: (i32, i32)) -> Value {
     json!({"ok": false})
 }
+/// The folder with the samples: beside the program, or the source checkout.
+pub fn install_root() -> Result<PathBuf> {
+    let beside = std::env::current_exe()?.parent().unwrap().to_owned();
+    Ok(if beside.join("samples").exists() {
+        beside
+    } else {
+        std::env::current_dir()?
+    })
+}
 /// Marks that this user has seen the introduction. Setup removes it on uninstall.
 const WELCOMED: &str = "welcome-seen";
 fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Result<Value> {
@@ -295,6 +304,10 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
         *p = Some(next);
         return Ok(scene);
     }
+    // A window without a project shows the one an agent just made.
+    if op == "requested" {
+        return Ok(json!({"path":crate::active::take_request()}));
+    }
     if op == "examples" {
         return Ok(json!({"examples":crate::project::examples::list(&root.join("samples"))}));
     }
@@ -336,6 +349,9 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
         }
         let kicad = !cfg!(windows) || crate::project::cli().is_file();
         return Ok(json!({"kicad":kicad}));
+    }
+    if op == "update_progress" {
+        return Ok(crate::update::progress());
     }
     if op == "agents" {
         return Ok(json!({"agents":crate::agents::list()?}));
@@ -513,12 +529,7 @@ fn header(k: &str, v: &str) -> Header {
     Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap()
 }
 pub fn start(args: &[String]) -> Result<()> {
-    let root = std::env::current_exe()?.parent().unwrap().to_owned();
-    let root = if root.join("samples").exists() {
-        root
-    } else {
-        std::env::current_dir()?
-    };
+    let root = install_root()?;
     let initial = args
         .iter()
         .skip(1)
@@ -700,6 +711,30 @@ fn serve(
                     .ok()
                     .and_then(|v| v["op"].as_str())
                     .unwrap_or_default();
+                // The internet may be slow, so the page never waits for it.
+                if matches!(op, "update" | "update_install") {
+                    last = Instant::now();
+                    let (install, running) = (op == "update_install", exports.clone());
+                    std::thread::spawn(move || {
+                        let _running = running;
+                        let body = if install {
+                            crate::update::install()
+                        } else {
+                            crate::update::check()
+                        }
+                        .unwrap_or_else(|e| json!({"error":format!("{e:#}")}))
+                        .to_string();
+                        let _ = req.respond(
+                            Response::from_string(body)
+                                .with_header(header(
+                                    "Content-Type",
+                                    "application/json; charset=utf-8",
+                                ))
+                                .with_header(header("Cache-Control", "no-store")),
+                        );
+                    });
+                    continue;
+                }
                 // Checks run KiCad for a while. Another thread does them, so that the
                 // page can show progress and cancel.
                 if LONG.contains(&op) && project.is_some() {

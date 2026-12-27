@@ -1011,7 +1011,8 @@ main.viewing aside,
 main.viewing article > :not(.workbar, #viewer),
 main.viewing #traceSettings,
 main.viewing .workbar > :not(.segment) { display: none; }
-#viewer { position: relative; overflow: hidden; background: radial-gradient(ellipse at 50% 42%, #373737, var(--bg) 74%); }
+/* The background of KiCad's 3D viewer: dark and light parts both stand out on it. */
+#viewer { position: relative; overflow: hidden; background: linear-gradient(#cacbe2, #686880); }
 #space { position: absolute; inset: 0; }
 #space canvas { cursor: grab; }
 #space canvas:active { cursor: grabbing; }
@@ -1019,7 +1020,7 @@ main.viewing .workbar > :not(.segment) { display: none; }
 .viewbar { top: 14px; display: flex; align-items: center; gap: 6px; pointer-events: none; }
 .viewbar button { pointer-events: auto; background: var(--panel); }
 .viewbar button[aria-pressed="true"]:enabled { color: var(--accent-text); border-color: currentColor; }
-#viewNote { bottom: 16px; color: var(--muted); text-align: center; pointer-events: none; }
+#viewNote { bottom: 16px; color: #f5f5f5; text-shadow: 0 1px 3px #0008; text-align: center; pointer-events: none; }
 #viewStatus { pointer-events: auto; background: var(--panel); border-radius: var(--radius); padding: 7px 12px; }
 
 #manufacture { color: var(--accent-text); width: 100%; margin-bottom: 8px; }
@@ -1247,6 +1248,19 @@ body.native:not(.maximized) {
 #otherAgent summary {
   color: var(--muted);
   cursor: pointer;
+}
+#updateApp {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+#updateNotes {
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--field);
+  border-radius: 8px;
 }
 #mcp.attention::after {
   content: '';
@@ -1731,6 +1745,94 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
 #diskBadge button {
   white-space: nowrap;
 }
+#viewLoad {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 2;
+  transform: translate(-50%, -50%);
+  width: min(320px, calc(100% - 32px));
+  padding: 24px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 0 8px 32px #0006;
+  text-align: center;
+}
+#viewLoad[hidden] {
+  display: none;
+}
+#viewLoad b {
+  display: block;
+  margin: 16px 0 12px;
+  font-size: 14px;
+}
+/* Only transforms move here. They keep running while the page prepares the model. */
+#viewLoad .turning {
+  display: inline-block;
+  width: 40px;
+  height: 40px;
+  border: 3px solid var(--raised);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: turn 1s linear infinite;
+}
+@keyframes turn {
+  to { transform: rotate(1turn); }
+}
+#viewLoad ol {
+  margin: 0 auto 16px;
+  padding: 0;
+  width: max-content;
+  list-style: none;
+  text-align: left;
+}
+#viewLoad li {
+  padding: 3px 0;
+  color: var(--faint);
+}
+#viewLoad li::before {
+  content: '○';
+  display: inline-block;
+  width: 20px;
+}
+#viewLoad li.now {
+  color: var(--text);
+}
+#viewLoad li.now::before {
+  content: '●';
+  color: var(--accent);
+}
+#viewLoad li.done {
+  color: var(--muted);
+}
+#viewLoad li.done::before {
+  content: '✓';
+  color: var(--good);
+}
+#viewLoad .slide {
+  height: 4px;
+  margin-bottom: 10px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--raised);
+}
+#viewLoad .slide::before {
+  content: '';
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: slide 1.4s ease-in-out infinite;
+}
+@keyframes slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+#viewTime {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 #viewProblem {
   position: absolute;
   top: 50%;
@@ -1779,26 +1881,20 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
 }
 
 /* Agent steps */
-/* Clicks and drags go through to the canvas, except on a blocked reason. */
+/* A short list under the badge. Clicks and drags go through to the canvas. */
 #agentSteps {
   position: absolute;
   top: 50px;
   left: 12px;
   z-index: 1;
-  max-width: calc(100% - 24px);
   pointer-events: none;
 }
 #agentSteps[hidden] {
   display: none;
 }
 #agentSteps ol {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  width: max-content;
-  max-width: 100%;
   margin: 0;
-  padding: 5px 12px;
+  padding: 6px 12px;
   list-style: none;
   border-radius: 12px;
   background: #1f1f1fe6;
@@ -1807,16 +1903,16 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
 #agentSteps .step {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
+  line-height: 20px;
   color: var(--muted);
   white-space: nowrap;
 }
 #agentSteps .step i {
+  width: 10px;
+  text-align: center;
   font-style: normal;
   font-weight: 700;
-}
-#agentSteps .step small {
-  color: var(--muted);
 }
 #agentSteps .done i {
   color: var(--good);
@@ -1828,9 +1924,15 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
 #agentSteps .current i {
   color: var(--accent-text);
 }
-#agentSteps .blocked {
+#agentSteps .blocked i {
   color: var(--danger);
-  font-weight: 600;
+}
+#agentErrors {
+  color: var(--danger);
+}
+#agentErrors[hidden],
+#agentNotes[hidden] {
+  display: none;
 }
 .stepWord {
   position: absolute;
@@ -1841,50 +1943,6 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-#agentSteps .stop {
-  position: relative;
-  width: max-content;
-  max-width: min(460px, 100%);
-  margin-top: 4px;
-}
-#agentSteps .stop button {
-  display: block;
-  max-width: 100%;
-  padding: 4px 12px;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--danger);
-  background: #1f1f1fe6;
-  border: 1px solid var(--danger);
-  border-radius: 12px;
-  pointer-events: auto;
-}
-#agentSteps .stop ul {
-  display: none;
-  position: absolute;
-  top: 100%;
-  left: 0;
-  z-index: 1;
-  width: max-content;
-  max-width: 460px;
-  max-height: 40vh;
-  margin: 0;
-  padding: 8px 12px 8px 26px;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: 0 6px 24px #0008;
-  pointer-events: auto;
-}
-#agentSteps .stop:hover ul,
-#agentSteps .stop:focus-within ul {
-  display: block;
-}
-
 /* End of agent steps */
 
 /* Import part */

@@ -5,7 +5,7 @@ use super::{edit::Patches, *};
 type Size = [f64; 2];
 type Area = [[f64; 2]; 2];
 /// Landscape sizes in millimetres. The first one that holds the drawing is used.
-const SHEETS: [(&str, Size); 5] = [
+pub(super) const SHEETS: [(&str, Size); 5] = [
     ("A4", [297., 210.]),
     ("A3", [420., 297.]),
     ("A2", [594., 420.]),
@@ -15,7 +15,7 @@ const SHEETS: [(&str, Size); 5] = [
 /// KiCad's frame is 10 mm from the paper edge. Keep the drawing off its line.
 const FRAME: f64 = 12.;
 /// The title block in the lower right corner, from the paper edge.
-const TITLE: Size = [120., 46.];
+pub(super) const TITLE: Size = [120., 46.];
 /// Pins stay on the 1.27 mm grid when a drawing is moved.
 const GRID: f64 = 2.54;
 
@@ -55,7 +55,7 @@ fn centred(areas: &[Area], sheet: Size) -> Option<Size> {
         fits(areas, sheet, by).then_some(by)
     })
 }
-fn shift(n: &Node, by: [i64; 2], patches: &mut Patches) -> Result<()> {
+pub(super) fn shift(n: &Node, by: [i64; 2], patches: &mut Patches) -> Result<()> {
     if matches!(n.tag(), "at" | "xy" | "start" | "mid" | "end" | "center") && n.kids.len() > 2 {
         let p = pos(n)?;
         patches.push((

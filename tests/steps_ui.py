@@ -1,4 +1,4 @@
-"""Agent progress as steps: parts, schematic, placement, routing, final check.
+"""Agent progress as a short list: schematic, PCB, routing. Errors are in a tab.
 
 Usage: python tests/steps_ui.py [exe] [fresh output dir]
 A real MCP server builds the battery / resistor / LED circuit. One draft is
@@ -55,25 +55,23 @@ try:
         until(page, "() => !document.getElementById('followBadge').hidden")
         assert not page.evaluate(STRIP), "reading the design is not a step"
         tool("cf_inspect", query="library", full=True)
-        shows(page, "current open open open open", "library lookup")
+        until(page, "() => stepsNow.runs[stepsNow.last]?.at === 'parts'")
+        assert not page.evaluate(STRIP), "the parts list is not on the canvas"
 
         # One part alone: its pins are open, so ERC blocks it.
         file = board.with_suffix(".kicad_sch").name
         part = lambda ref, lib, value, xy, angle: dict(lib="CircuitForge:" + lib, reference=ref, value=value, xy=xy, angle=angle)
         lone = tool("cf_draft", revision=rev, sheets=[dict(file=file, symbols=[part("R1", "Resistor", "330", nm(116.84, 63.5), 0)])])
         assert not lone["validation"]["allowed"], lone
-        shows(page, "done blocked open open open", "blocked draft")
-        why = page.locator("#agentSteps .stop button")
-        assert why.inner_text().startswith(f"Schematic has errors ({len(lone['errors'])}): "), why.inner_text()
-        full = page.locator("#agentSteps .stop ul")
-        assert not full.is_visible()
-        why.hover()
-        assert full.is_visible() and full.locator("li").count() == len(lone["errors"]), full.inner_text()
-        page.mouse.move(700, 500)
-        assert not full.is_visible()
-        why.focus()
-        assert full.is_visible() and why.get_attribute("aria-describedby") == full.get_attribute("id")
-        why.blur()
+        shows(page, "blocked open open", "blocked draft")
+        # The canvas shows the list alone. The reasons are in a tab of the bottom panel.
+        assert page.locator("#agentSteps li > span:not(.stepWord)").all_inner_texts() == ["Schematic", "PCB", "Routing"]
+        assert page.locator("#agentSteps button").count() == 0
+        tab = page.locator("#agentErrors")
+        assert tab.inner_text() == f"Agent errors ({len(lone['errors'])})", tab.inner_text()
+        tab.click()
+        assert page.locator("#events .event").count() == len(lone["errors"])
+        assert page.locator("#events .event time").first.inner_text() == "Schematic"
         # The state is in words too, for a screen reader.
         assert "Schematic, has errors" in page.evaluate("() => document.querySelector('#agentSteps ol').textContent")
         assert "Schematic has errors" in page.evaluate("() => document.querySelector('#agentSteps [role=status]').textContent")
@@ -87,7 +85,8 @@ try:
 
         # A dropped draft leaves no mark. The corrected one is done once it is saved.
         tool("cf_transaction", transaction=lone["transaction"], action="abort")
-        shows(page, "done current open open open", "dropped draft")
+        shows(page, "current open open", "dropped draft")
+        until(page, "() => document.getElementById('agentErrors').hidden && tab === 'activity'")
         good = tool(
             "cf_draft",
             revision=rev,
@@ -100,24 +99,24 @@ try:
         )
         assert good["validation"]["allowed"], good
         until(page, "() => document.getElementById('agentSteps').textContent.includes('checked, not saved')", timeout=30000)
-        shows(page, "done current open open open", "checked draft")
+        shows(page, "current open open", "checked draft")
         rev = commit(good)
-        shows(page, "done done open open open", "saved schematic")
+        shows(page, "done open open", "saved schematic")
 
         layout = tool("cf_layout", revision=rev)
-        shows(page, "done done current open open", "layout")
+        shows(page, "done current open", "layout")
         rev = commit(tool("cf_draft", revision=rev, layout=layout["digest"]))
-        shows(page, "done done done open open", "saved placement")
+        shows(page, "done done open", "saved placement")
 
         pads = {f["ref"] + "." + p["number"]: p for f in layout["pads"]["footprints"] for p in f["pads"]}
         first = tool("cf_draft", revision=rev, autoroute=dict(passes=10))
-        shows(page, "done done done current open", "routing draft")
+        shows(page, "done done current", "routing draft")
         rev = commit(first)
-        shows(page, "done done done done open", "saved routing")
+        shows(page, "done done done", "saved routing")
 
         late = browser.new_page(viewport={"width": 1100, "height": 800})
         ready(late, url)
-        shows(late, "done done done done open", "late window")
+        shows(late, "done done done", "late window")
         # Unsaved edits leave the events unread. They are then read on every tick.
         until(late, "() => !following && !busy && !drag", timeout=60000)  # View only until the agent pauses.
         late.evaluate("""() => { const p = parts.find(active); commitEdit('Test move', () => (p.x += 0.5)); }""")
@@ -125,17 +124,21 @@ try:
         # 8 A is far too much for these tracks.
         review = tool("cf_inspect", query="review", currents_a={"/VCC": 8}, power_w={"D1": 0})
         assert review["status"] == "fix", review
-        shows(late, "done done done done blocked", "review beside unsaved edits")
+        shows(late, "done done done", "review beside unsaved edits")
         late.wait_for_timeout(1500)
-        shows(late, "done done done done blocked", "events read again")
+        shows(late, "done done done", "events read again")
         assert late.evaluate("() => held() && pendingCount() === 1"), "the user's edit is untouched"
-        shows(page, "done done done done blocked", "review")
-        assert page.locator("#agentSteps .stop li").count() == min(review["todo_total"], 9)
+        shows(page, "done done done", "review")
+        # A thin track is advice, not an error. It has a tab of its own.
+        assert page.locator("#agentErrors").is_hidden(), page.inner_text("#agentErrors")
+        assert page.inner_text("#agentNotes") == f"Review notes ({len(review['todo'])})", page.inner_text("#agentNotes")
+        page.locator("#agentNotes").click()
+        assert page.locator("#events .event").count() == len(review["todo"])
         page.screenshot(path=str(root / "steps-review.png"))
 
         undone = tool("cf_transaction", transaction=first["transaction"], action="undo", digest=first["digest"])
         assert "error" not in undone, undone
-        shows(page, "done done done open open", "undone routing")
+        shows(page, "done done open", "undone routing")
 
         # Another agent session starts without the steps of this one.
         again = subprocess.Popen([exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
@@ -144,7 +147,8 @@ try:
             again.stdin.write(json.dumps(dict(jsonrpc="2.0", id=1, method="tools/call", params=call)) + "\n")
             again.stdin.flush()
             again.stdout.readline()
-            shows(page, "current open open open open", "new session")
+            until(page, "() => stepsNow.runs[stepsNow.last]?.at === 'parts'")
+            assert not page.evaluate(STRIP), "new session"
         finally:
             again.stdin.close()
             again.wait(timeout=10)

@@ -5,10 +5,12 @@
 const STEPS = [
   ['parts', 'Parts'],
   ['schematic', 'Schematic'],
-  ['placement', 'Placement'],
+  ['placement', 'PCB'],
   ['routing', 'Routing'],
   ['final', 'Final check'],
 ];
+// The list on the canvas stays this short. Everything else is in the Agent tab.
+const SHOWN = ['schematic', 'placement', 'routing'];
 const STEP_WORDS = { open: 'not started', current: 'in progress', done: 'done', blocked: 'has errors' };
 const STEP_MARKS = { open: '○', current: '▸', done: '✓', blocked: '!' };
 // The same agent program coming back after this long has a new task.
@@ -58,10 +60,12 @@ function stepEvent(all, e) {
       } else if (['review', 'validation'].includes(e.query)) {
         run.at = 'final';
         const left = e.query === 'review' ? e.todo : e.allowed === false;
+        const notes = e.error ? [] : e.notes || [];
         const why = e.error ? [e.error] : left ? e.findings || e.reasons : [];
         run.final = {
           done: e.query === 'review' && !e.error && e.status === 'clear',
-          reasons: why?.length ? why : left ? ['findings to fix'] : [],
+          reasons: why?.length ? why : left && !notes.length ? ['findings to fix'] : [],
+          notes,
         };
       }
       break;
@@ -126,6 +130,7 @@ function stepState(run, key) {
   if (key === 'final') {
     if (run.final?.reasons.length) return { state: 'blocked' };
     if (run.final?.done) return { state: 'done' };
+    if (run.final?.notes?.length) return { state: 'current', note: run.final.notes.length + ' to review' };
     return { state: run.at === key ? 'current' : 'open' };
   }
   if (run.at === key) return { state: 'current' };
@@ -138,7 +143,9 @@ function stepState(run, key) {
 
 let stepsRead = newSteps(), // After the events that agentTick will not see again.
   stepsNow = stepsRead,
-  stepsShown = '';
+  stepsShown = '',
+  agentNotes = [], // Advice from the last review. Nothing here is an error.
+  agentStops = []; // What keeps the agent's work from being finished: step names, reasons.
 // `after` is where these events start in the feed: 0 is another project or its
 // first read. Unread events are sent again, so they never go into stepsRead.
 function readSteps(events, after, unread) {
@@ -158,54 +165,54 @@ function showSteps(on) {
       said = el('p', '', 'stepWord');
     list.setAttribute('aria-label', 'Agent progress');
     said.setAttribute('role', 'status');
-    box.append(list, el('div', '', 'stepWhy'), said);
+    box.append(list, said);
     $('followBadge').after(box);
   }
   const run = stepsNow.runs[stepsNow.last],
     steps = run ? STEPS.map(([key, name]) => ({ key, name, ...stepState(run, key) })) : [];
+  const list = steps.filter((s) => SHOWN.includes(s.key));
   // An agent that only reads the design is not at any step.
-  box.hidden = !on || steps.every((s) => s.state === 'open');
-  if (box.hidden) return;
-  const stops = run.open.filter((d) => d.reasons).map(({ keys, reasons }) => ({ keys, reasons }));
-  if (!stops.length)
+  box.hidden = !on || list.every((s) => s.state === 'open');
+  const stops = run ? run.open.filter((d) => d.reasons).map(({ keys, reasons }) => ({ keys, reasons })) : [];
+  if (run && !stops.length)
     for (const [key] of STEPS) {
       const reasons = savedErrors(run, key);
       if (reasons && !stops.some((s) => s.reasons === reasons)) stops.push({ keys: [key], reasons });
     }
-  if (run.final?.reasons.length) stops.push({ keys: ['final'], reasons: run.final.reasons });
-  const now = JSON.stringify([steps, stops, run.at]);
+  if (run?.final?.reasons.length) stops.push({ keys: ['final'], reasons: run.final.reasons });
+  const notes = run?.final?.notes || [];
+  const now = JSON.stringify([steps, stops, notes, run?.at]);
   if (now === stepsShown) return;
   stepsShown = now;
-  const [list, why, said] = box.children;
-  list.replaceChildren(
-    ...steps.map((s) => {
+  agentStops = stops.map(({ keys, reasons }) => ({
+    names: steps.filter((s) => keys.includes(s.key)).map((s) => s.name).join(' and '),
+    reasons,
+  }));
+  agentNotes = notes;
+  agentTab();
+  const [items, said] = box.children;
+  items.replaceChildren(
+    ...list.map((s) => {
       const item = el('li', '', 'step ' + s.state),
         mark = el('i', STEP_MARKS[s.state]);
       mark.setAttribute('aria-hidden', 'true');
       if (s.key === run.at) item.setAttribute('aria-current', 'step');
-      item.append(mark, el('span', s.name));
-      if (s.note) item.append(el('small', s.note));
-      item.append(el('span', ', ' + STEP_WORDS[s.state], 'stepWord'));
+      item.append(mark, el('span', s.name), el('span', ', ' + STEP_WORDS[s.state] + (s.note ? ', ' + s.note : ''), 'stepWord'));
       return item;
-    }),
-  );
-  why.replaceChildren(
-    ...stops.map(({ keys, reasons }, i) => {
-      const row = el('div', '', 'stop'),
-        names = steps.filter((s) => keys.includes(s.key)).map((s) => s.name).join(' and '),
-        first = el('button', names + ' has errors' + (reasons.length > 1 ? ' (' + reasons.length + ')' : '') + ': ' + reasons[0]),
-        full = el('ul');
-      first.type = 'button';
-      full.id = 'stepReasons' + i;
-      full.setAttribute('role', 'tooltip');
-      first.setAttribute('aria-describedby', full.id);
-      full.append(...reasons.map((r) => el('li', r)));
-      row.append(first, full);
-      return row;
     }),
   );
   said.textContent = steps
     .filter((s) => s.state === 'blocked' || s.key === run.at)
     .map((s) => s.name + ' ' + STEP_WORDS[s.state])
     .join(', ');
+}
+// The reasons are in the bottom panel, on tabs that are there only when needed.
+function agentTab() {
+  const count = agentStops.reduce((n, s) => n + s.reasons.length, 0);
+  $('agentErrors').hidden = !count;
+  $('agentErrors').textContent = 'Agent errors (' + count + ')';
+  $('agentNotes').hidden = !agentNotes.length;
+  $('agentNotes').textContent = 'Review notes (' + agentNotes.length + ')';
+  if (tab === 'agentErrors') count ? events() : switchTab('activity');
+  if (tab === 'agentNotes') agentNotes.length ? events() : switchTab('activity');
 }

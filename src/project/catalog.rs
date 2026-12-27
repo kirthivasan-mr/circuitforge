@@ -214,6 +214,55 @@ pub(super) fn definitions<'a>(
     }
     Ok(out)
 }
+/// KiCad's power symbols for those net names that have one, such as +3V3 or GND.
+/// Up to three installed packages for a symbol, those most like `asked` first.
+pub(super) fn fitting(project: &Path, def: &Value, asked: &str) -> Vec<String> {
+    let mut all: Vec<String> =
+        project_footprints(project).map_or(vec![], |p| p.0.into_keys().collect());
+    for (group, folder) in files(&directory(false), "pretty").unwrap_or_default() {
+        for name in files(&folder, "kicad_mod").unwrap_or_default().into_keys() {
+            all.push(format!("{group}:{name}"));
+        }
+    }
+    all.retain(|id| board::packages::candidate(def, id));
+    let words = |id: &str| -> std::collections::BTreeSet<String> {
+        id.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    let wanted = words(asked);
+    all.sort_by_key(|id| {
+        (
+            std::cmp::Reverse(words(id).intersection(&wanted).count()),
+            id.len(),
+        )
+    });
+    all.into_iter()
+        .filter(|id| {
+            footprint(project, id).is_ok_and(|src| board::packages::verify(def, id, &src).is_ok())
+        })
+        .take(3)
+        .collect()
+}
+pub(super) fn supplies<'a>(
+    project: &Path,
+    nets: impl Iterator<Item = &'a str>,
+) -> BTreeMap<String, String> {
+    nets.filter(|n| {
+        n.starts_with(['+', '-'])
+            || n.contains("GND")
+            || ["VCC", "VDD", "VSS", "VEE", "VBUS", "VDDA", "VSSA", "Earth"].contains(n)
+    })
+    .collect::<std::collections::BTreeSet<_>>()
+    .into_iter()
+    .filter_map(|n| {
+        let id = format!("power:{n}");
+        definitions(project, std::iter::once(id.as_str())).ok()
+    })
+    .flatten()
+    .collect()
+}
 const ADD_LIBRARY: &str = "For a part KiCad lacks, save a symbol made from its datasheet as NAME.kicad_sym in the project folder and add (lib (name \"NAME\")(type \"KiCad\")(uri \"${KIPRJMOD}/NAME.kicad_sym\")(options \"\")(descr \"\")) to sym-lib-table. Footprints go in NAME.pretty and fp-lib-table. Then use source project";
 fn matches(query: &Value, e: &Entry) -> bool {
     if query["pin_count"]

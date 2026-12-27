@@ -14,7 +14,7 @@ pub struct Options {
     pub shove: Option<board::router::Shove>,
 }
 /// Returns the board text routing applies to (a shove rips and inserts
-/// copper), the new copper and the routing report.
+/// copper, a second run may take up saved tracks), the new copper and the routing report.
 pub fn run(
     src: &str,
     settings: &Value,
@@ -39,13 +39,12 @@ pub fn run(
             uuid,
         );
     }
-    let (copper, report) = board::router::constrained(
+    board::router::reroute(
         src,
         settings,
         options.width_nm,
         passes,
         Duration::from_secs(timeout),
         &options.constraints,
-    )?;
-    Ok((src.to_owned(), copper, report))
+    )
 }

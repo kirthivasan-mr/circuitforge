@@ -193,7 +193,12 @@ fn flatten(id: &str, src: &str, map: &Symbols<'_>) -> Result<String> {
 pub fn detail(text: &str) -> Result<Value> {
     let n = root(text)?;
     ensure!(n.tag() == "symbol", "invalid symbol");
-    Ok(schematic::definition(&n))
+    let mut def = schematic::definition(&n);
+    let sheet = schematic::prop(&n, "Datasheet");
+    if sheet.starts_with("http") {
+        def["datasheet"] = json!(sheet);
+    }
+    Ok(def)
 }
 #[cfg(test)]
 mod tests {

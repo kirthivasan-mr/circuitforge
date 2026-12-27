@@ -51,6 +51,11 @@ try:
         file=proc.stdin,
         flush=True,
     )
+    # Clients decide by these hints which calls need a closer look.
+    hints = {t["name"][3:]: t["annotations"] for t in rpc("tools/list")["tools"]}
+    assert [n for n, h in hints.items() if h["destructiveHint"]] == ["transaction"], hints
+    assert [n for n, h in hints.items() if h["readOnlyHint"]] == ["validate"], hints
+    assert not any(h["openWorldHint"] for h in hints.values()), hints
     assert {t["name"] for t in rpc("tools/list")["tools"]} == {
         "cf_inspect",
         "cf_draft",

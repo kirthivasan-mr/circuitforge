@@ -225,7 +225,13 @@ def build(s, e):
         nets = s.tool("cf_inspect", query="nets")["data"]
         for p in pours:
             p["net"] = next(n for n in nets if n.lstrip("/") == "GND")
-        s.save(s.tool("cf_draft", revision=s.revision(), zones=pours))
+        rev = s.revision()
+        filled = s.tool("cf_draft", revision=rev, zones=pours)
+        if not filled["validation"]["allowed"]:
+            # Tracks on the front can leave a pad there without two spokes. The
+            # ground pour on the back is the one that counts.
+            filled = s.tool("cf_draft", revision=rev, amend=dict(transaction=filled["transaction"], drop=dict(zones=[0])))
+        s.save(filled)
     rev = s.revision()
     nets = [n for n in s.tool("cf_inspect", query="nets")["data"] if n and not n.startswith("unconnected")]
     rails = e.get("rails")

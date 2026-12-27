@@ -31,7 +31,7 @@ try:
             pair = dict(positive=["U5.6", "U1.14"], negative=["U5.4", "U1.13"], gap_nm=250000, max_skew_nm=50000, layer="In1.Cu")
             length = dict(net="/CC1", target_nm=14000000, tolerance_nm=50000)
             options = dict(passes=10, copper_layers=4, constraints=dict(pairs=[pair], lengths=[length]))
-        page.evaluate("autoroute => stageBoard({autoroute}, 'Routing')", options)
+        page.evaluate("autoroute => stageBoard({autoroute, accept: ['layers_added']}, 'Routing')", options)
         expect(page.locator("#save")).to_be_enabled(timeout=180000)
         result = page.evaluate("preview.validation")
         assert result["autoroute"]["backend"] == "native-rust"

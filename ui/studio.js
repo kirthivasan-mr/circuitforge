@@ -846,6 +846,12 @@ function drawSheet() {
       c.strokeStyle = '#79a9e6';
       c.lineWidth = 0.24;
       c.strokeRect(x, y, ...n.size);
+    } else if (n.kind === 'frame') {
+      c.strokeStyle = '#c4736f';
+      c.lineWidth = 0.2;
+      c.setLineDash([1.6, 1]);
+      c.strokeRect(x, y, ...n.size);
+      c.setLineDash([]);
     } else if (n.kind === 'no_connect') {
       pathLine(
         [

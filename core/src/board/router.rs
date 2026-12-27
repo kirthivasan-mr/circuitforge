@@ -1,14 +1,18 @@
 //! Native multilayer maze router. Grid cells index trace centres, never board pixels.
+mod again;
 pub(super) mod classes;
 mod constraints;
 mod existing;
 mod planes;
+mod rescue;
 mod shove;
+mod stitch;
 pub use super::specctra::Copper;
 use super::{
     specctra::{Design, Land},
     *,
 };
+pub use again::reroute;
 pub use constraints::Constraints;
 use constraints::{Fixed, Planner};
 pub use planes::Plane;
@@ -18,6 +22,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, BinaryHeap},
     time::{Duration, Instant},
 };
+pub use stitch::stitch;
 
 const STEP: i64 = 50_000;
 const WALL: u16 = u16::MAX;
@@ -156,6 +161,8 @@ struct Search {
     queue: BinaryHeap<Reverse<(u32, u32, usize)>>,
     deadline: Instant,
     via_cost: u32,
+    /// The last search ended at its size limit, so there may still be a way.
+    capped: bool,
 }
 /// Searcher dimensions of one occupancy plane. Each distinct net-class
 /// profile has its own plane, stamped with exact pairwise clearances, so a
@@ -167,6 +174,14 @@ struct Prof {
     clearance: i64,
 }
 type Planes = Vec<Vec<Cell>>;
+/// What a layer change costs, in tenths of a grid step: first as much as a
+/// 7.5 mm detour, then less when connections stay open.
+const VIA: u32 = 1500;
+const VIA_LAST: u32 = 350;
+/// Passes that look for fewer layer changes once everything is connected.
+const FEWER: u32 = 30;
+/// Passes without fewer open connections before single tracks are moved.
+const STALE: u32 = 2;
 impl Search {
     fn new(n: usize, deadline: Instant) -> Self {
         Self {
@@ -176,7 +191,8 @@ impl Search {
             visited: vec![],
             queue: BinaryHeap::new(),
             deadline,
-            via_cost: 350,
+            via_cost: VIA,
+            capped: false,
         }
     }
     fn find(
@@ -188,22 +204,67 @@ impl Search {
         dst: &[usize],
         bias: u32,
     ) -> Result<Option<Vec<usize>>> {
+        let price = |at: usize, layer: Option<usize>| {
+            let c = &cells[at];
+            accepts(layer.map_or(c.via, |l| c.track[l]), net).then_some(0)
+        };
+        let (src, dst) = longer_first(src, dst);
+        self.walk(g, price, src, dst, bias, 220_000)
+    }
+    /// Like `find`, but tracks that can move may be crossed. A step costs
+    /// `toll` more there, and `past` more for each time that tracks had to
+    /// give way at that place before.
+    #[allow(clippy::too_many_arguments)]
+    fn through(
+        &mut self,
+        g: &Grid,
+        [cells, hard, own]: [&[Cell]; 3],
+        rescue::Prices {
+            toll, past, bias, ..
+        }: rescue::Prices,
+        worn: &[u16],
+        net: u16,
+        src: &[usize],
+        dst: &[usize],
+    ) -> Result<Option<Vec<usize>>> {
+        let price = |at: usize, layer: Option<usize>| {
+            let pick = |c: &Cell| layer.map_or(c.via, |l| c.track[l]);
+            // Two holes of one net need their distance as well.
+            if layer.is_none() && !accepts(own[at].via, net) {
+                return None;
+            }
+            let before = layer.map_or(0, |l| past * u32::from(worn[rescue::spot(g, at + l * g.n)]));
+            if accepts(pick(&cells[at]), net) {
+                return Some(before);
+            }
+            let each = if layer.is_none() { 8 * toll } else { toll };
+            accepts(pick(&hard[at]), net).then_some(before + each)
+        };
+        let (src, dst) = longer_first(src, dst);
+        self.walk(g, price, src, dst, bias, 900_000)
+    }
+    /// Cheapest path between two groups of sites. `price` is the extra cost of
+    /// a cell for a track on a layer, or for a via (`None`), if it may be used.
+    fn walk(
+        &mut self,
+        g: &Grid,
+        price: impl Fn(usize, Option<usize>) -> Option<u32>,
+        src: &[usize],
+        dst: &[usize],
+        bias: u32,
+        most: usize,
+    ) -> Result<Option<Vec<usize>>> {
         ensure!(Instant::now() < self.deadline, "native autoroute timeout");
         for i in self.visited.drain(..) {
             self.cost[i] = INF
         }
         self.queue.clear();
-        let (src, dst) = if src.len() >= dst.len() {
-            (src, dst)
-        } else {
-            (dst, src)
-        };
         let target = dst[0];
         for &i in dst {
             self.goal[i] = true
         }
         for &i in src {
-            if self.cost[i] == 0 || !accepts(cells[i % g.n].track[i / g.n], net) {
+            if self.cost[i] == 0 || price(i % g.n, Some(i / g.n)).is_none() {
                 continue;
             }
             self.visited.push(i);
@@ -212,7 +273,8 @@ impl Search {
             self.queue
                 .push(Reverse((g.metric(i, target) * bias / 10, 0, i)));
         }
-        let mut result = None;
+        let mut result = Ok(None);
+        self.capped = false;
         let w = g.w as isize;
         let mut expanded = 0;
         while let Some(Reverse((_, cost, i))) = self.queue.pop() {
@@ -226,15 +288,17 @@ impl Search {
                     node = self.prev[node] as usize;
                     path.push(node);
                 }
-                result = Some(path);
+                result = Ok(Some(path));
                 break;
             }
             expanded += 1;
-            if expanded > 220_000 {
+            if expanded > most {
+                self.capped = true;
                 break;
             }
-            if expanded % 4096 == 0 {
-                ensure!(Instant::now() < self.deadline, "native autoroute timeout")
+            if expanded % 4096 == 0 && Instant::now() >= self.deadline {
+                result = Err(anyhow::anyhow!("native autoroute timeout"));
+                break;
             }
             let l = i / g.n;
             let at = i % g.n;
@@ -246,19 +310,21 @@ impl Search {
             {
                 let (j, extra) = if d == 0 {
                     let target_layer = k - 8;
-                    if target_layer == l
-                        || !accepts(cells[at].via, net)
-                        || !accepts(cells[at].track[target_layer], net)
-                    {
+                    if target_layer == l {
                         continue;
                     }
-                    (at + target_layer * g.n, self.via_cost)
+                    let (Some(hole), Some(track)) =
+                        (price(at, None), price(at, Some(target_layer)))
+                    else {
+                        continue;
+                    };
+                    (at + target_layer * g.n, self.via_cost + hole + track)
                 } else {
                     // The board perimeter has a solid guard ring on both layers.
                     let next = at.wrapping_add_signed(d);
-                    if !accepts(cells[next].track[l], net) {
+                    let Some(toll) = price(next, Some(l)) else {
                         continue;
-                    }
+                    };
                     let bend = if last != INF && i as isize - last as isize != d {
                         16
                     } else {
@@ -273,9 +339,9 @@ impl Search {
                     (
                         next + l * g.n,
                         if k < 4 {
-                            10 + bend + penalty
+                            10 + bend + penalty + toll
                         } else {
-                            14 + bend
+                            14 + bend + toll
                         },
                     )
                 };
@@ -295,8 +361,13 @@ impl Search {
         for &i in dst {
             self.goal[i] = false
         }
-        Ok(result)
+        result
     }
+}
+
+/// The search goes from the longer end to the shorter one.
+fn longer_first<'a>(a: &'a [usize], b: &'a [usize]) -> (&'a [usize], &'a [usize]) {
+    if a.len() >= b.len() { (a, b) } else { (b, a) }
 }
 
 // Centre-to-centre exclusion kernels for trace/trace, trace/via and via/via.
@@ -647,7 +718,7 @@ fn necks(d: &Design, g: &Grid, ids: &BTreeMap<String, u16>) -> Vec<Neck> {
             continue;
         };
         let here = room(g.xy(from));
-        let width = cl.width.min(2 * here / 10_000 * 10_000);
+        let width = cl.width.min(2 * here.min(cl.width) / 10_000 * 10_000);
         if here >= cl.width / 2 || width < d.least {
             continue;
         }
@@ -826,6 +897,14 @@ pub fn route(
         &Constraints::default(),
     )
 }
+/// Fails when nothing could be routed.
+fn some(copper: &Copper) -> Result<()> {
+    ensure!(
+        !copper.routes.is_empty() || !copper.vias.is_empty() || !copper.zones.is_empty(),
+        "no routes found"
+    );
+    Ok(())
+}
 pub fn constrained(
     board: &str,
     settings: &Value,
@@ -834,14 +913,36 @@ pub fn constrained(
     timeout: Duration,
     rules: &Constraints,
 ) -> Result<(Copper, Value)> {
-    let d = &specctra::geometry::<false>(board, settings, width_nm)
+    let done = solve(board, settings, width_nm, passes, timeout, rules)?;
+    some(&done.0)?;
+    Ok(done)
+}
+/// A board on the routing grid, with everything that is fixed marked in it.
+struct Setup {
+    d: Design,
+    g: Grid,
+    /// Nets with two pads or more. Net number 1 is the first name.
+    names: Vec<String>,
+    ids: BTreeMap<String, u16>,
+    /// One occupancy plane per distinct class profile.
+    profiles: Vec<Prof>,
+    plane: Vec<usize>,
+    necks: Vec<Neck>,
+    base: Planes,
+    /// All pads, and the terminals that are left to connect.
+    pads: Vec<Pin>,
+    pins: Vec<Pin>,
+    kept: existing::Kept,
+}
+/// The class of each net number. Number 0 is the Default class.
+fn net_classes<'a>(d: &'a Design, names: &[String]) -> Vec<&'a specctra::Class> {
+    std::iter::once(&d.classes[0])
+        .chain(names.iter().map(|n| class(d, n)))
+        .collect()
+}
+fn setup(board: &str, settings: &Value, width_nm: Option<i64>, deadline: Instant) -> Result<Setup> {
+    let d = specctra::geometry::<false>(board, settings, width_nm)
         .context("unsupported_for_autoroute")?;
-    ensure!(
-        (1..=100).contains(&passes) && timeout <= Duration::from_secs(600),
-        "invalid routing limits"
-    );
-    let begin = Instant::now();
-    let deadline = begin + timeout;
     let [w, h] = [0, 1].map(|k| ((d.high[k] - d.low[k]) / STEP + 1) as usize);
     ensure!(
         w >= 3
@@ -864,7 +965,7 @@ pub fn constrained(
             *counts.entry(p.net.clone()).or_insert(0) += 1
         }
     }
-    let names: Vec<_> = counts
+    let names: Vec<String> = counts
         .into_iter()
         .filter_map(|(name, count)| (count > 1).then_some(name))
         .collect();
@@ -873,21 +974,17 @@ pub fn constrained(
         .enumerate()
         .map(|(i, n)| (n.clone(), i as u16 + 1))
         .collect();
-    // One occupancy plane per distinct class profile. A route is stamped into
-    // every plane with the exact clearance between its class and that plane's.
-    let net_class: Vec<&specctra::Class> = std::iter::once(&d.classes[0])
-        .chain(names.iter().map(|n| class(d, n)))
-        .collect();
-    let prof_of = |c: &specctra::Class| Prof {
-        width: c.width,
-        via: c.via,
-        clearance: c.clearance,
-    };
+    // A route is stamped into every plane with the exact clearance between its
+    // class and that plane's.
     let mut profiles: Vec<Prof> = vec![];
-    let plane: Vec<usize> = net_class
+    let plane: Vec<usize> = net_classes(&d, &names)
         .iter()
         .map(|c| {
-            let p = prof_of(c);
+            let p = Prof {
+                width: c.width,
+                via: c.via,
+                clearance: c.clearance,
+            };
             profiles.iter().position(|q| *q == p).unwrap_or_else(|| {
                 profiles.push(p);
                 profiles.len() - 1
@@ -899,20 +996,64 @@ pub fn constrained(
         "board too large for {} distinct net class profiles",
         profiles.len()
     );
-    let necks = necks(d, &g, &ids);
+    let necks = necks(&d, &g, &ids);
     let mut base: Planes = vec![];
     let mut pins: Vec<Pin> = vec![];
     for (k, &prof) in profiles.iter().enumerate() {
         let mine = |net: u16| plane[net as usize] == k;
-        let (cells, found) = obstacles(d, &g, &ids, prof, &mine, &necks, deadline)?;
+        let (cells, found) = obstacles(&d, &g, &ids, prof, &mine, &necks, deadline)?;
         base.push(cells);
         pins.extend(found);
     }
     pins.sort_by_key(|p| p.pad);
     let pads = pins.clone();
     let kept = existing::reserve(
-        board, d, &g, &mut base, &profiles, &plane, &mut pins, &ids, deadline,
+        board, &d, &g, &mut base, &profiles, &plane, &mut pins, &ids, deadline,
     )?;
+    Ok(Setup {
+        d,
+        g,
+        names,
+        ids,
+        profiles,
+        plane,
+        necks,
+        base,
+        pads,
+        pins,
+        kept,
+    })
+}
+/// Like `constrained`, but an empty result with its report is no error.
+fn solve(
+    board: &str,
+    settings: &Value,
+    width_nm: Option<i64>,
+    passes: u32,
+    timeout: Duration,
+    rules: &Constraints,
+) -> Result<(Copper, Value)> {
+    ensure!(
+        (1..=100).contains(&passes) && timeout <= Duration::from_secs(600),
+        "invalid routing limits"
+    );
+    let begin = Instant::now();
+    let deadline = begin + timeout;
+    let Setup {
+        d,
+        g,
+        names,
+        ids,
+        profiles,
+        plane,
+        necks,
+        mut base,
+        pads,
+        pins,
+        kept,
+    } = setup(board, settings, width_nm, deadline)?;
+    let d = &d;
+    let net_class = net_classes(d, &names);
     // brushes[stamping profile][plane]: trace and via exclusion kernels.
     let brushes: Vec<Vec<(Brush, Brush)>> = profiles
         .iter()
@@ -983,7 +1124,7 @@ pub fn constrained(
         stamp_one: &stamp_one,
     }
     .prepare(rules)?;
-    let edges = links(&g, &pins, &fixed, &plan.nets);
+    let mut edges = links(&g, &pins, &fixed, &plan.nets);
     let fans = &plan.fans;
     ensure!(
         !edges.is_empty() || !fixed.is_empty() || !fans.is_empty(),
@@ -994,10 +1135,30 @@ pub fn constrained(
     let jobs = edges.len() + fans.len();
     let mut order: Vec<_> = (edges.len()..jobs).chain(0..edges.len()).collect();
     let mut best = None;
-    let mut score = usize::MAX;
+    let mut score = (usize::MAX, 0);
     let mut history = vec![];
     let mut priority = vec![0; jobs];
-    for pass in 0..passes {
+    let mut found = 0;
+    // Time that is left when a search has to stop. What is routed by then counts.
+    search.deadline = begin + timeout / 2;
+    'pass: for pass in 0..passes + FEWER {
+        let complete = score.0 == 0;
+        if if complete {
+            score.1 == 0 || begin.elapsed() > timeout / 8
+        } else {
+            // Whole passes that stopped getting better leave the rest of the
+            // time to the search that can move single tracks.
+            pass >= passes || pass >= found + STALE
+        } {
+            break;
+        }
+        search.via_cost = match pass {
+            _ if complete => [VIA, VIA / 2, VIA / 3][pass as usize % 3],
+            _ if pass + 1 == passes => VIA_LAST,
+            0 => VIA,
+            1 => VIA / 2,
+            _ => VIA_LAST,
+        };
         let mut cells = base.clone();
         let mut forest = Forest::new(&pins);
         for leg in &fixed {
@@ -1008,7 +1169,11 @@ pub fn constrained(
         for &index in &order {
             if index >= edges.len() {
                 let f = &fans[index - edges.len()];
-                if let Some(path) = f.route(&g, &cells[plane[f.net as usize]], &mut search)? {
+                let path = f.route(&g, &cells[plane[f.net as usize]], &mut search);
+                if path.is_err() && best.is_some() {
+                    break 'pass;
+                }
+                if let Some(path) = path? {
                     stamp(&mut cells, f.net, &path);
                     paths[index] = path;
                 } else {
@@ -1026,9 +1191,12 @@ pub fn constrained(
                 e.net,
                 &forest.sites[a],
                 &forest.sites[b],
-                13 + pass % 3,
-            )?;
-            if let Some(path) = path {
+                if complete { 11 } else { 13 + pass % 3 },
+            );
+            if path.is_err() && best.is_some() {
+                break 'pass;
+            }
+            if let Some(path) = path? {
                 stamp(&mut cells, e.net, &path);
                 forest.join(e.a, e.b, &path);
                 paths[index] = path;
@@ -1039,13 +1207,21 @@ pub fn constrained(
                 );
             }
         }
-        history.push(missed.len());
-        if missed.len() < score {
-            score = missed.len();
-            best = Some((paths, missed));
+        if !complete {
+            history.push(missed.len());
         }
-        if score == 0 {
-            break;
+        let changes = |p: &Vec<usize>| p.windows(2).filter(|w| w[0] / g.n != w[1] / g.n).count();
+        // A link that needed vias goes earlier next time, while there is room.
+        for (i, path) in paths.iter().enumerate().take(edges.len()) {
+            priority[i] += usize::from(changes(path) > 0 && missed.is_empty());
+        }
+        let reached = (missed.len(), paths.iter().map(changes).sum());
+        if reached < score {
+            if reached.0 < score.0 {
+                found = pass
+            }
+            score = reached;
+            best = Some((paths, missed));
         }
         // Rip up the whole pass. Give failed escapes first choice of channels.
         order.sort_by_key(|&i| {
@@ -1057,14 +1233,61 @@ pub fn constrained(
             )
         });
     }
-    let (mut paths, missed) = best.context("no routing pass")?;
+    let (mut paths, mut missed) = best.context("no routing pass")?;
     let fan_paths = paths.split_off(edges.len());
+    let mut rescued = Value::Null;
+    if missed.iter().any(|m| m["kind"].is_null()) {
+        let mut hard = base.clone();
+        for (f, p) in fans.iter().zip(&fan_paths) {
+            stamp(&mut hard, f.net, p)
+        }
+        let necks = |path: &[usize]| -> Vec<usize> {
+            path.first()
+                .into_iter()
+                .chain(path.last())
+                .flat_map(|end| neck_at.get(end).into_iter().flatten())
+                .flat_map(|n| {
+                    let l = n.layer * g.n;
+                    g.rect(g.xy(n.from.min(n.to)), g.xy(n.from.max(n.to)), 0)
+                        .map(move |i| i + l)
+                })
+                .collect()
+        };
+        let widest = profiles.iter().map(|p| p.width.max(p.via) + p.clearance);
+        let widest = (widest.max().unwrap() + 1500) / STEP + 2;
+        // Half of the threads, and only while memory stays modest.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let threads = if g.n * profiles.len() > 6_000_000 {
+            1
+        } else {
+            threads / 2
+        };
+        let until = begin + timeout * 4 / 5;
+        let done = rescue::Rescue {
+            g: &g,
+            pins: &pins,
+            fixed: &fixed,
+            plane: &plane,
+            hard: &hard,
+            stamp_one: &stamp_one,
+            necks: &necks,
+            reach: (widest as usize).div_ceil(rescue::TILE),
+        }
+        .best(threads, &mut edges, &mut paths, until);
+        rescued = json!({"open_before":done.before,"open_after":done.after,"searches":done.searches,"taken_up":done.taken_up,"elapsed_ms":done.elapsed_ms});
+        missed.retain(|m| !m["kind"].is_null());
+        for (e, _) in edges.iter().zip(&paths).filter(|(_, p)| p.is_empty()) {
+            missed.push(json!({"net":names[e.net as usize - 1],"from":g.xy(pins[e.a].center),"to":g.xy(pins[e.b].center)}));
+        }
+        score.0 = missed.len();
+    }
+    search.deadline = deadline;
     let cost = |path: &[usize]| {
         let mut total = 0_u64;
         let mut vias = 0;
         for pair in path.windows(2) {
             if pair[0] / g.n != pair[1] / g.n {
-                total += 850;
+                total += u64::from(VIA);
                 vias += 1
             } else {
                 total += u64::from(g.metric(pair[0], pair[1]))
@@ -1081,15 +1304,32 @@ pub fn constrained(
     // Rebuild a single tree against all other fixed trees. A failed or more
     // expensive alternative never displaces a completed route.
     let mut improvements = 0;
-    if score == 0 {
-        search.via_cost = 850;
+    search.via_cost = VIA;
+    // A net can get simpler once another one has moved out of its way.
+    let refine_until = if rescued.is_null() {
+        timeout / 2
+    } else {
+        timeout * 9 / 10
+    };
+    for _ in 0..if score.0 == 0 || !rescued.is_null() {
+        3
+    } else {
+        0
+    } {
+        let before = improvements;
         'net: for net in 1..=names.len() as u16 {
+            // A finished board is worth more than a shorter one.
+            if begin.elapsed() > refine_until {
+                break;
+            }
             let indices: Vec<_> = order
                 .iter()
                 .copied()
                 .filter(|&i| i < edges.len() && edges[i].net == net)
                 .collect();
-            if !indices.iter().any(|&i| cost(&paths[i]).1 > 0) {
+            if !indices.iter().any(|&i| cost(&paths[i]).1 > 0)
+                || indices.iter().any(|&i| paths[i].is_empty())
+            {
                 continue;
             }
             // Only this net's plane is searched during its rebuild.
@@ -1112,9 +1352,8 @@ pub fn constrained(
             for i in indices {
                 let e = &edges[i];
                 let (a, b) = (forest.root[e.a], forest.root[e.b]);
-                let Some(path) =
-                    search.find(&g, &cells, net, &forest.sites[a], &forest.sites[b], 11)?
-                else {
+                let found = search.find(&g, &cells, net, &forest.sites[a], &forest.sites[b], 11);
+                let Ok(Some(path)) = found else {
                     continue 'net;
                 };
                 stamp_one(&mut cells, k, net, &path);
@@ -1129,6 +1368,9 @@ pub fn constrained(
                 }
                 improvements += 1;
             }
+        }
+        if improvements == before {
+            break;
         }
     }
     let mut out = Copper {
@@ -1196,11 +1438,6 @@ pub fn constrained(
             out.via_sizes.insert(name.clone(), [c.via, c.drill]);
         }
     }
-    ensure!(
-        !out.routes.is_empty() || !out.vias.is_empty() || !out.zones.is_empty(),
-        "no routes found"
-    );
-    ensure!(Instant::now() < deadline, "native autoroute timeout");
     let layer_segments: BTreeMap<_, _> = LAYERS[..g.layers]
         .iter()
         .map(|&l| {
@@ -1224,7 +1461,7 @@ pub fn constrained(
         .map(|c| json!({"name":c.name,"track_width_nm":c.width,"clearance_nm":c.clearance,"via_diameter_nm":c.via,"via_drill_nm":c.drill,"routed_nets":class_nets.get(c.name.as_str()).copied().unwrap_or(0)}))
         .collect();
     let outline = json!({"loops":d.outline.len(),"cutouts":d.outline.len()-1,"vertices":d.outline.iter().map(Vec::len).sum::<usize>(),"rectangular":d.outline.len()==1&&d.outline[0].len()==4});
-    let report = json!({"preserved":kept.report,"constraints":constraints,"planes":plan.report(&fan_paths.iter().map(|p| !p.is_empty()).collect::<Vec<_>>()),"net_classes":classes,"outline":outline,"layer_segments":layer_segments,"backend":"native-rust","grid_nm":STEP,"elapsed_ms":begin.elapsed().as_millis(),"passes_limit":passes,"misses_per_pass":history,"missed":missed,"access_windows":d.access_windows,"narrowed_at_pads":narrowed,"segments":out.routes.iter().map(|r|r.points.len()-1).sum::<usize>(),"vias":out.vias.len(),"initial_vias":initial_vias,"optimized_nets":improvements});
+    let report = json!({"preserved":kept.report,"constraints":constraints,"planes":plan.report(&fan_paths.iter().map(|p| !p.is_empty()).collect::<Vec<_>>()),"net_classes":classes,"outline":outline,"layer_segments":layer_segments,"backend":"native-rust","grid_nm":STEP,"elapsed_ms":begin.elapsed().as_millis(),"passes_limit":passes,"misses_per_pass":history,"rescue":rescued,"missed":missed,"access_windows":d.access_windows,"narrowed_at_pads":narrowed,"segments":out.routes.iter().map(|r|r.points.len()-1).sum::<usize>(),"vias":out.vias.len(),"initial_vias":initial_vias,"optimized_nets":improvements});
     Ok((out, report))
 }
 
@@ -1405,6 +1642,14 @@ mod tests {
             )
             .is_err()
         );
+    }
+    #[test]
+    fn a_long_way_round_beats_two_vias() -> Result<()> {
+        // The front is blocked but for one end, 3 mm away.
+        let open = barrier("\"F.Cu\"").replace("(xy 8 8)(xy 6 8)", "(xy 8 6)(xy 6 6)");
+        let (_, report) = run(&open)?;
+        assert_eq!(report["vias"], 0, "{report}");
+        Ok(())
     }
     #[test]
     fn direct_and_deterministic() {

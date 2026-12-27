@@ -14,6 +14,15 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## Update button | 27 December 2026
+
+`src/update.rs` asks for the latest release of `kirthivasan-mr/circuitforge`. The header button `#updateApp` stays hidden unless its version is higher than the one in `Cargo.toml`.
+
+- **To publish an update:** raise the version, make a GitHub release with the tag `vX.Y.Z` and attach `CircuitForge-Setup-X.Y.Z.exe`. Drafts and pre-releases are not offered. Without a setup file of exactly that name, the button only opens the release page.
+- The download is compared with the SHA-256 that GitHub gives for the file. The setup file is not signed.
+- Copies up to 0.4.10, and the first 0.4.11 build of 27 December, have no button and need one manual update.
+- **Not tested.** The 0.4.11 build with this button was only compiled and packaged. There is no automatic test for this yet, and the other tests were not run again. Tests set `CIRCUITFORGE_UPDATES=off` in `tests/lab.py`.
+
 ## Limits found in use | 26 December 2026
 
 [FIX-LIMITS.md](FIX-LIMITS.md) has the state of each item. Packaged as 0.4.9: root exe, both ZIPs and `CircuitForge-Setup-0.4.9.exe`.

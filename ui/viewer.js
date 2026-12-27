@@ -3,30 +3,20 @@ import { GLTFLoader } from '/three/loaders/GLTFLoader.js';
 import { OrbitControls } from '/three/controls/OrbitControls.js';
 import { mergeGeometries } from '/three/utils/BufferGeometryUtils.js';
 
-// A small studio environment for reflections, so copper, pads and metal
-// component bodies read as metal instead of rendering black.
+// Soft light from all sides, so shiny metal never reflects black.
 function studio() {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x3a3d42);
   const room = new THREE.Mesh(
     new THREE.BoxGeometry(10, 6, 10),
-    new THREE.MeshBasicMaterial({ color: 0x55585e, side: THREE.BackSide }),
+    new THREE.MeshBasicMaterial({ color: 0xb4b6bc, side: THREE.BackSide }),
   );
-  room.position.y = 2;
   scene.add(room);
-  for (const [x, y, z, w, h, d, k] of [
-    [0, 4.9, 0, 6, 0.1, 6, 3.2], // soft top light
-    [-4.9, 2.5, 0, 0.1, 2.5, 5, 1.6],
-    [4.9, 2, -1, 0.1, 2, 4, 1.1],
-    [0, 2, 4.9, 4, 2, 0.1, 0.9],
-  ]) {
-    const panel = new THREE.Mesh(
-      new THREE.BoxGeometry(w, h, d),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k, k) }),
-    );
-    panel.position.set(x, y, z);
-    scene.add(panel);
-  }
+  const panel = new THREE.Mesh(
+    new THREE.BoxGeometry(6, 0.1, 6),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.4, 2.4) }),
+  );
+  panel.position.y = 2.9;
+  scene.add(panel);
   return scene;
 }
 
@@ -43,6 +33,22 @@ function merge(root) {
     return !!o.name && !o.name.startsWith('=>');
   };
   const look = (m) => m.color.getHexString() + m.opacity;
+  // Pads with a plated hole reach through the board. KiCad shows them in gold
+  // and the others, which get solder paste, in grey.
+  const pads = [];
+  root.traverse((o) => {
+    if (!o.isMesh || part(o) || o.material.transparent || !o.material.metalness) return;
+    const { r, g, b } = o.material.color;
+    if (r !== g || g !== b) return;
+    o.geometry.computeBoundingBox();
+    pads.push([o, o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)]);
+  });
+  const tall = Math.max(0, ...pads.map(([, b]) => b.max.y - b.min.y));
+  const holes = pads.filter(([, b]) => b.max.y - b.min.y > tall * 0.9)
+    .map(([, b]) => b.getCenter(new THREE.Vector3()));
+  const through = new Set(pads
+    .filter(([, b]) => holes.some((h) => h.x > b.min.x && h.x < b.max.x && h.z > b.min.z && h.z < b.max.z))
+    .map(([o]) => o));
   const groups = new Map();
   const used = new Set();
   let body = null;
@@ -57,56 +63,68 @@ function merge(root) {
       const i = g.index.array;
       for (let n = 0; n < i.length; n += 3) [i[n], i[n + 1]] = [i[n + 1], i[n]];
     }
-    const id = parts + '|' + o.material.uuid + '|' + Object.keys(g.attributes).sort() + !!g.index;
-    if (!groups.has(id)) groups.set(id, { parts, material: o.material, list: [] });
+    const plated = through.has(o);
+    const id = parts + '|' + plated + '|' + o.material.uuid + '|' + Object.keys(g.attributes).sort() + !!g.index;
+    if (!groups.has(id)) groups.set(id, { parts, plated, material: o.material, list: [] });
     groups.get(id).list.push(g);
   });
   const board = new THREE.Group();
-  for (const { parts, material, list } of groups.values()) {
+  for (const { parts, plated, material, list } of groups.values()) {
     const geometry = mergeGeometries(list);
     if (!geometry) throw Error('The 3D model could not be prepared.');
     for (const g of list) g.dispose();
     const mesh = new THREE.Mesh(geometry, material);
     mesh.userData.kind = parts ? 'part' : material.transparent ? 'mask' :
       look(material) === body ? 'body' : 'copper';
+    mesh.userData.through = plated;
     board.add(mesh);
   }
   for (const g of used) g.dispose();
   return board;
 }
 
-// KiCad's colours are pale and shiny under studio light, which hides the tracks
-// below the mask. Use a dark green matte board with clearly lighter copper.
+// The look of KiCad's own 3D viewer: its board colours, light parts and crisp
+// white text.
 function paint(board) {
-  for (const { material: m, userData } of board.children) {
+  for (const mesh of board.children) {
+    const { userData } = mesh;
     if (userData.kind === 'part') {
-      m.envMapIntensity = 0.8;
+      const m = mesh.material;
+      // KiCad leaves out how metallic a part is, and glTF then takes it for bare
+      // metal: black plastic without any light on it. Treat those as plain colour.
+      if (m.metalness === 1 && m.roughness === 1) {
+        m.metalness = 0;
+        m.roughness = 0.6;
+      }
+      m.envMapIntensity = 0.5;
+      mesh.castShadow = mesh.receiveShadow = true;
       continue;
     }
-    m.map = null;
-    m.envMapIntensity = 0.25;
-    m.metalness = 0;
-    m.roughness = 1;
-    const { r, g, b } = m.color;
-    if (userData.kind === 'body') m.color.set(0x0c2a19);
-    else if (userData.kind === 'mask') {
-      // Silkscreen is as transparent as the mask, but white.
+    // Matte: a sheen over the whole board would wash out its dark green.
+    const { r, g, b } = mesh.material.color;
+    const m = mesh.material = new THREE.MeshLambertMaterial({
+      // KiCad writes the board's sRGB colours without converting them.
+      color: new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace),
+      side: THREE.DoubleSide,
+    });
+    mesh.receiveShadow = true;
+    if (userData.kind === 'mask') {
       if (Math.min(r, g, b) > 0.6) {
-        m.color.set(0xf2f5ee);
-        m.opacity = 1;
+        // Silkscreen lies 25 microns above the mask.
+        userData.kind = 'silk';
+        m.color.set(0xffffff);
+        m.emissive.set(0x3c3c3c);
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = m.polygonOffsetUnits = -4;
       } else {
-        m.color.set(0x07391d);
-        m.opacity = 0.5;
+        m.transparent = true;
+        m.opacity = 0.76;
         m.depthWrite = false;
       }
-    } else {
-      m.metalness = 0.25;
-      m.roughness = 0.7;
-      m.envMapIntensity = 0.5;
-      // Tracks and pours are gold in KiCad's file, exposed pads are grey.
-      m.color.set(r > 2 * b ? 0xf0c25a : 0xd5d2c4);
+    } else if (userData.kind === 'copper') {
+      // Tracks and pours are gold in KiCad's file, pads are grey.
+      m.color.set(r > 2 * b || userData.through ? 0xd4b012 : 0xc4c4c4);
     }
-    m.needsUpdate = true;
   }
 }
 
@@ -114,8 +132,15 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
   // KiCad embeds all geometry. Never resolve external URIs from a project.
   const manager = new THREE.LoadingManager();
   manager.setURLModifier(() => { throw Error('External 3D reference refused'); });
+  // Let the page draw the next step before each long piece of work.
+  const step = async (name) => {
+    views.step?.(name);
+    await new Promise((done) => setTimeout(done, 30));
+    signal.throwIfAborted();
+  };
+  await step('read');
   const { scene: loaded } = await new GLTFLoader(manager).parseAsync(bytes, '');
-  signal.throwIfAborted();
+  await step('prepare');
   const board = merge(loaded);
   paint(board);
   const box = new THREE.Box3().setFromObject(board);
@@ -136,9 +161,12 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
   } catch {
     throw Error('3D needs WebGL, which is unavailable. Update the graphics driver or restart CircuitForge.');
   }
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.9;
+  // Draw at twice the size on ordinary screens too: thin tracks and small text
+  // stay sharp.
+  renderer.setPixelRatio(2);
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   host.replaceChildren(renderer.domElement);
 
@@ -146,33 +174,30 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
   const env = pmrem.fromScene(studio(), 0.04).texture;
   pmrem.dispose();
   scene.environment = env;
-  scene.environmentIntensity = 0.3;
-  scene.add(board, new THREE.HemisphereLight(0xffffff, 0xffffff, 0.9));
-  // The main light follows the camera, so both sides are equally bright and
-  // nothing flares up while the board turns.
-  const key = new THREE.DirectionalLight(0xffffff, 2.2);
+  scene.environmentIntensity = 0.45;
+  scene.add(board, new THREE.HemisphereLight(0xffffff, 0xd8dae0, 1));
+  // One light follows the camera, so what you look at is always lit.
+  const key = new THREE.DirectionalLight(0xffffff, 1);
   scene.add(key);
-
-  // Soft contact shadow under the board so it does not float in space.
+  // One light above and one below stay with the board. Their shadows show how
+  // tall the parts are, and are drawn once because nothing moves.
+  for (const side of [1, -1]) {
+    const sun = new THREE.DirectionalLight(0xffffff, 1.7);
+    sun.position.set(-0.45, side, -0.35).multiplyScalar(radius * 2);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(4096, 4096);
+    sun.shadow.intensity = 0.8;
+    sun.shadow.normalBias = radius / 1500;
+    const c = sun.shadow.camera;
+    c.left = c.bottom = -radius;
+    c.right = c.top = radius;
+    c.near = radius * 0.5;
+    c.far = radius * 3.5;
+    scene.add(sun);
+  }
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   const size = box.getSize(new THREE.Vector3());
-  const shadowTex = (() => {
-    const c = document.createElement('canvas');
-    c.width = c.height = 128;
-    const g = c.getContext('2d');
-    const grad = g.createRadialGradient(64, 64, 8, 64, 64, 64);
-    grad.addColorStop(0, 'rgba(0,0,0,0.55)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 128, 128);
-    return new THREE.CanvasTexture(c);
-  })();
-  const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(size.x * 1.5, size.z * 1.5 || size.y * 1.5),
-    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }),
-  );
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = -size.y / 2 - radius * 0.06;
-  scene.add(shadow);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -214,7 +239,7 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
   // instead of leaving an empty panel.
   const canvas = renderer.domElement;
   const lost = (e) => { e.preventDefault(); views.status?.('Graphics reset · restoring 3D view…'); };
-  const restored = () => { views.status?.(null); resize(); };
+  const restored = () => { views.status?.(null); renderer.shadowMap.needsUpdate = true; resize(); };
   canvas.addEventListener('webglcontextlost', lost);
   canvas.addEventListener('webglcontextrestored', restored);
   const visible = () => { if (!document.hidden) resize(); };
@@ -237,7 +262,7 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
     controls.update();
     request();
   };
-  fit.onclick = () => look(new THREE.Vector3(0.55, 1.1, 1.35));
+  fit.onclick = () => look(new THREE.Vector3(0.3, 1.25, 1.05));
   if (views.top) views.top.onclick = () => look(new THREE.Vector3(0, 1, 0.0001));
   if (views.bottom) views.bottom.onclick = () => look(new THREE.Vector3(0, -1, 0.0001));
   // Parts on or off, and a see-through board that shows the inner copper.
@@ -248,7 +273,10 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
     set(on);
   };
   const each = (kind, f) => { for (const m of board.children) if (m.userData.kind === kind) f(m); };
-  toggle(views.parts, true, (v) => each('part', (m) => { m.visible = v; }));
+  toggle(views.parts, true, (v) => {
+    each('part', (m) => { m.visible = v; });
+    renderer.shadowMap.needsUpdate = true;
+  });
   toggle(views.inside, false, (v) => {
     each('mask', (m) => { m.visible = !v; });
     each('body', ({ material: m }) => {
@@ -272,9 +300,6 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
       obj.geometry?.dispose();
       if (obj.material) for (const m of [obj.material].flat()) { m.map?.dispose(); m.dispose(); }
     });
-    shadow.geometry.dispose();
-    shadow.material.dispose();
-    shadowTex.dispose();
     env.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
@@ -283,4 +308,6 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
   }, { once: true });
   resize();
   fit.click();
+  // The first picture is on screen when this returns.
+  await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
 }

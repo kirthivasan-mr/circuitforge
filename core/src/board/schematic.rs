@@ -2,8 +2,14 @@
 use super::{edit::*, *};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+mod arrange;
+mod dress;
+mod neat;
+mod rails;
+pub use neat::{Group, crowded_text, grouping};
+pub use rails::{Rail, repeated_power};
 const LIB: &str = include_str!("library.kicad_sym");
-fn prop<'a>(n: &Node<'a>, key: &str) -> &'a str {
+pub(super) fn prop<'a>(n: &Node<'a>, key: &str) -> &'a str {
     n.all("property")
         .find(|p| p.arg(1) == key)
         .map_or("", |p| p.arg(2))
@@ -158,6 +164,10 @@ pub fn scene(s: &str) -> Result<Value> {
             "sheet"=>{
                 annotations.push(json!({"kind":"sheet","id":v.field("uuid"),"xy":xy(v,"at"),"size":xy(v,"size"),"text":prop(v,"Sheetname"),"file":prop(v,"Sheetfile")}));
                 annotations.extend(v.all("pin").map(|p|json!({"kind":"port","xy":xy(p,"at"),"angle":angle(p),"text":p.arg(1)})));
+            }
+            "rectangle"=>{
+                let (a,b)=(xy(v,"start"),xy(v,"end"));
+                annotations.push(json!({"kind":"frame","id":v.field("uuid"),"xy":[a[0].min(b[0]),a[1].min(b[1])],"size":[(a[0]-b[0]).abs(),(a[1]-b[1]).abs()],"text":""}));
             }
             "junction"=>annotations.push(json!({"kind":"junction","id":v.field("uuid"),"xy":xy(v,"at"),"text":""})),
             "label"|"global_label"|"hierarchical_label"|"text"|"no_connect"=>{let (justify,size)=style(v);annotations.push(json!({"kind":v.tag(),"xy":xy(v,"at"),"text":v.arg(1),"angle":angle(v),"justify":justify,"size":size,"shape":v.field("shape")}))},
@@ -344,10 +354,22 @@ fn field_text(
             .map_or([0., dy], |p| pin_xy(pose, xy(p, "at")))
     };
     let power = def.all("power").next().is_some();
+    let value = saved("Value", 3.81);
     let (spots, side) = match extent(&definition(def), pose, unit as u64) {
         Some(e) if !power => field_spots(&e),
+        // A power symbol that lies on its side has its name beyond its tip.
+        _ if power && value[0].abs() > value[1].abs() => {
+            let to = value[0].signum();
+            ([[to * 3.048, 0.]; 2], to as i8)
+        }
         _ => ([saved("Reference", -3.81), saved("Value", 3.81)], 0),
     };
+    let (turn, justify) = turned_text(pose, side);
+    let [a, b] = spots.map(|p| point([0, 1].map(|i| at[i] + (p[i] * 1e6).round() as i64)));
+    Ok(([a?, b?], turn, justify))
+}
+/// The stored angle and alignment of field text that reads from left to right.
+fn turned_text(pose: &Value, side: i8) -> (u16, &'static str) {
     let quarter = pose["angle"].as_f64().unwrap_or(0.).rem_euclid(180.) == 90.;
     let along = pin_xy(pose, if quarter { [0., 1.] } else { [1., 0.] })[0];
     let justify = match (side, along < 0.) {
@@ -355,8 +377,7 @@ fn field_text(
         (1, false) | (-1, true) => " (justify left)",
         _ => " (justify right)",
     };
-    let [a, b] = spots.map(|p| point([0, 1].map(|i| at[i] + (p[i] * 1e6).round() as i64)));
-    Ok(([a?, b?], if quarter { 90 } else { 0 }, justify))
+    (if quarter { 90 } else { 0 }, justify)
 }
 /// Boxes in millimetres around everything drawn on a sheet, with its text.
 pub(super) fn areas(s: &str) -> Result<Vec<[[f64; 2]; 2]>> {
@@ -387,7 +408,10 @@ pub(super) fn areas(s: &str) -> Result<Vec<[[f64; 2]; 2]>> {
             .to_radians()
             .sin_cos();
         // Labels keep their reading direction, so take both ways along the line.
-        let ends = [from, to, -from, -to].map(|d| [x + d * cos, y - d * sin]);
+        // Plain text without a turn runs one way only.
+        let plain = v["kind"] == "text" && cos == 1.;
+        let back = if plain { 1. } else { -1. };
+        let ends = [from, to, back * from, back * to].map(|d| [x + d * cos, y - d * sin]);
         around(&if text.is_empty() { [[x, y]; 4] } else { ends })
     };
     let mut out = vec![];
@@ -413,7 +437,7 @@ pub(super) fn areas(s: &str) -> Result<Vec<[[f64; 2]; 2]>> {
     }
     for a in list(&sheet, "annotations") {
         let p = at(&a["xy"]);
-        out.push(if a["kind"] == "sheet" {
+        out.push(if matches!(a["kind"].as_str(), Some("sheet" | "frame")) {
             let size = at(&a["size"]);
             around(&[p, [p[0] + size[0], p[1] + size[1]]])
         } else {
@@ -493,9 +517,21 @@ pub struct SheetEdit {
     /// Pins with the same label text join one net. Resolved like connect.
     #[serde(default)]
     pub labels: Vec<PinLabel>,
+    /// One wire with one power symbol or label for a row of pins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rails: Vec<Rail>,
+    /// Titled frames around the parts of one function.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
     /// Resolved label positions and angles; internal to the two-stage writer.
     #[serde(skip)]
     pub labels_at: Vec<([i64; 2], u16, String)>,
+    /// The same for flags, which are global labels.
+    #[serde(skip)]
+    pub flags_at: Vec<([i64; 2], u16, String)>,
+    /// Line up all blocks of the sheet and the parts in them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrange: Option<bool>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -598,16 +634,84 @@ pub fn edit_with(
     external: &std::collections::BTreeMap<String, String>,
     load: impl Fn(&str) -> Result<String>,
 ) -> Result<String> {
-    let out = write(s, op, project, path, &mut uuid, external, &load)?;
-    if op.paths.is_empty()
+    // Flags and power symbols join by name on every sheet. Use them only where the
+    // design is one new sheet, so that no saved net gets another name.
+    let dressed = op.arrange == Some(true) && {
+        let n = root(s)?;
+        n.all("symbol").next().is_none()
+            && n.all("sheet").next().is_none()
+            && path.is_some_and(|p| p.matches('/').count() == 1)
+    };
+    let mut out = write(s, op, project, path, &mut uuid, external, &load)?;
+    if !(op.paths.is_empty()
         && op.connect.is_empty()
         && op.no_connect.is_empty()
-        && op.labels.is_empty()
+        && op.labels.is_empty())
     {
+        let mut planned = plan_wires(&out, op)?;
+        if dressed {
+            dress::dress(&scene(&out)?, &mut planned, &op.groups, external)?;
+        }
+        out = write(&out, &planned, project, path, &mut uuid, external, &load)?;
+    }
+    if !op.rails.is_empty() {
+        // After the other wires, so that a rail finds free room beside them.
+        let drawn = rails::draw(&scene(&out)?, &op.rails, external)?;
+        let mut planned = plan_wires(
+            &out,
+            &SheetEdit {
+                paths: drawn.paths,
+                ..Default::default()
+            },
+        )?;
+        planned.symbols = drawn.symbols;
+        if dressed {
+            planned.flags_at = drawn.labels;
+        } else {
+            planned.labels_at = drawn.labels;
+        }
+        out = write(&out, &planned, project, path, &mut uuid, external, &load)?;
+    }
+    let placed: HashSet<String> = op.symbols.iter().map(|s| s.reference.clone()).collect();
+    if !placed.is_empty() {
+        out = neat::tidy(&out, &placed)?;
+    }
+    if op.arrange == Some(true) {
+        // The text finds its place once the parts stand apart, and then the blocks
+        // are measured again with it.
+        for _ in 0..2 {
+            out = arrange::arrange(&out, &op.groups, project, &mut uuid)?;
+            out = neat::tidy(&out, &parts_of(&out)?)?;
+        }
         return Ok(out);
     }
-    let planned = plan_wires(&out, op)?;
-    write(&out, &planned, project, path, &mut uuid, external, &load)
+    neat::frame(&out, &op.groups, &mut uuid)
+}
+fn parts_of(s: &str) -> Result<HashSet<String>> {
+    Ok(root(s)?
+        .all("symbol")
+        .map(|v| prop(v, "Reference").to_owned())
+        .collect())
+}
+/// Whether a sheet is still empty and every part of `op` belongs to a block, so that
+/// it can be arranged without moving anything that somebody placed.
+pub fn all_in_blocks(op: &SheetEdit) -> bool {
+    op.symbols.len() > 1
+        && op.symbols.iter().all(|s| {
+            s.reference.starts_with('#') || op.groups.iter().any(|g| g.parts.contains(&s.reference))
+        })
+}
+fn label_text(text: &str) -> Result<String> {
+    let text = text.trim();
+    ensure!(
+        !text.is_empty()
+            && text.len() <= 64
+            && !text
+                .chars()
+                .any(|c| c.is_control() || c == '"' || c == '\\'),
+        "invalid label text {text:?}"
+    );
+    Ok(text.to_owned())
 }
 
 /// The wire, removal and junction edit that realises `op.paths` and
@@ -671,16 +775,7 @@ pub fn plan_wires(s: &str, op: &SheetEdit) -> Result<SheetEdit> {
     }
     let mut labels_at = vec![];
     for label in &op.labels {
-        let text = label.text.trim();
-        ensure!(
-            !text.is_empty()
-                && text.len() <= 64
-                && !text
-                    .chars()
-                    .any(|c| c.is_control() || c == '"' || c == '\\'),
-            "invalid label text {:?}",
-            label.text
-        );
+        let text = label_text(&label.text)?;
         let (owner, _) = label
             .pin
             .rsplit_once('.')
@@ -708,25 +803,8 @@ pub fn plan_wires(s: &str, op: &SheetEdit) -> Result<SheetEdit> {
             .find(|s| s["ref"] == owner)
             .context("label owner not found")?;
         let number = &label.pin[owner.len() + 1..];
-        let toward = sheet["defs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|d| d["lib"] == symbol["lib"])
-            .and_then(|d| d["pins"].as_array()?.iter().find(|p| p["number"] == number))
-            .and_then(|p| p["angle"].as_f64())
-            .context("label pin not found")?
-            .to_radians();
-        let origin = json!({"angle":symbol["angle"],"mirror":symbol["mirror"]});
-        let [dx, dy] = pin_xy(&origin, [-toward.cos(), -toward.sin()]);
-        let angle = if dx.abs() >= dy.abs() {
-            if dx < 0. { 180 } else { 0 }
-        } else if dy < 0. {
-            90
-        } else {
-            270
-        };
-        labels_at.push((*at, angle, text.to_owned()));
+        let dir = rails::outward(&sheet, symbol, number).context("label pin not found")?;
+        labels_at.push((*at, rails::reading(dir), text));
     }
     let plan = if paths.is_empty() {
         Default::default()
@@ -749,6 +827,60 @@ pub fn plan_wires(s: &str, op: &SheetEdit) -> Result<SheetEdit> {
         labels_at,
         ..Default::default()
     })
+}
+
+/// Every mistake in the values, packages and names of the parts of an edit, so
+/// that one answer names them all. `fitting` lists packages for a symbol.
+pub fn part_mistakes(
+    s: &str,
+    op: &SheetEdit,
+    external: &std::collections::BTreeMap<String, String>,
+    load: impl Fn(&str) -> Result<String>,
+    fitting: impl Fn(&Value, &str) -> Vec<String>,
+) -> Result<Vec<String>> {
+    let (sheet, lib) = (root(s)?, root(LIB)?);
+    let cached = sheet.all("lib_symbols").next();
+    let mut out = vec![];
+    for a in &op.symbols {
+        if let Err(e) = a.checked() {
+            out.push(format!("{}: {e}", a.reference));
+        }
+        let made;
+        let node = if a.lib.starts_with("CircuitForge:") {
+            lib.all("symbol").find(|n| n.arg(1) == a.lib)
+        } else if let Some(src) = external.get(&a.lib) {
+            made = root(src)?;
+            Some(&made)
+        } else {
+            cached.and_then(|c| c.all("symbol").find(|n| n.arg(1) == a.lib))
+        };
+        // Unknown symbols are reported with the names that exist.
+        let Some(node) = node else { continue };
+        if let Some(name) = &a.footprint {
+            let def = definition(node);
+            if let Err(e) = load(name).and_then(|src| packages::verify(&def, name, &src)) {
+                let mut text = format!("{} package {name}: {e:#}", a.reference);
+                let fit = fitting(&def, name);
+                if !fit.is_empty() {
+                    text += &format!(". Packages that fit: {}", fit.join(", "));
+                }
+                out.push(text);
+            }
+        }
+        let prefix = catalog::prefix(prop(node, "Reference"));
+        if a.id.is_none() && !numbered(&a.reference, prefix) {
+            out.push(misnamed(&a.reference, &a.lib, prefix));
+        }
+    }
+    Ok(out)
+}
+fn numbered(reference: &str, prefix: &str) -> bool {
+    reference.strip_prefix(prefix).is_some_and(|num| {
+        num.parse::<u32>().is_ok_and(|v| v > 0) && num.bytes().all(|x| x.is_ascii_digit())
+    })
+}
+fn misnamed(reference: &str, lib: &str, prefix: &str) -> String {
+    format!("invalid reference {reference}: {lib} parts are named {prefix}1, {prefix}2 and so on")
 }
 
 fn write(
@@ -802,7 +934,7 @@ fn write(
         ensure!(
             matches!(
                 v.tag(),
-                "symbol" | "wire" | "junction" | "no_connect" | "label"
+                "symbol" | "wire" | "junction" | "no_connect" | "label" | "global_label"
             ) && touched.insert(id),
             "invalid removal"
         );
@@ -812,7 +944,7 @@ fn write(
                 .next()
                 .context("missing junction position")?)?);
         }
-        if matches!(v.tag(), "no_connect" | "label") {
+        if matches!(v.tag(), "no_connect" | "label" | "global_label") {
             unflagged += 1;
         }
         patches.push((v.r.clone(), String::new()));
@@ -982,13 +1114,7 @@ fn write(
             }
             let r = &a.reference;
             let prefix = catalog::prefix(prop(def, "Reference"));
-            ensure!(
-                r.strip_prefix(prefix)
-                    .is_some_and(|num| num.parse::<u32>().is_ok_and(|v| v > 0)
-                        && num.bytes().all(|x| x.is_ascii_digit())),
-                "invalid reference {r}: {} parts are named {prefix}1, {prefix}2 and so on",
-                a.lib
-            );
+            ensure!(numbered(r, prefix), misnamed(r, &a.lib, prefix));
             if let Some((lib, value)) = refs.get(r.as_str()) {
                 let free = (1u32..)
                     .map(|k| format!("{prefix}{k}"))
@@ -1100,12 +1226,35 @@ fn write(
             uuid()?
         ));
     }
-    for (at, angle, text) in &op.labels_at {
+    // A local label is a net of its own beside a flag or power symbol of that name.
+    let global: HashSet<&str> = n
+        .all("global_label")
+        .map(|l| l.arg(1))
+        .chain(
+            n.all("symbol")
+                .filter(|v| is_power(v))
+                .map(|v| prop(v, "Value")),
+        )
+        .collect();
+    let labels = op
+        .labels_at
+        .iter()
+        .map(|l| (l, global.contains(l.2.as_str())));
+    for ((at, angle, text), flag) in labels.chain(op.flags_at.iter().map(|l| (l, true))) {
         let justify = if matches!(angle, 180 | 270) {
             "right"
         } else {
             "left"
         };
+        if flag {
+            extra.push_str(&format!(
+                "\n (global_label {} (shape input) (at {} {angle}) (effects (font (size 1.27 1.27)) (justify {justify})) (uuid \"{}\"))",
+                quoted(text)?,
+                point(*at)?,
+                uuid()?
+            ));
+            continue;
+        }
         extra.push_str(&format!(
             "\n (label {} (at {} {angle}) (effects (font (size 1.27 1.27)) (justify {justify} bottom)) (uuid \"{}\"))",
             quoted(text)?,
@@ -1117,6 +1266,12 @@ fn write(
     patches.push((end..end, extra));
     let out = apply(s, patches)?;
     let parsed = root(&out)?;
+    let marks = |n: &Node| {
+        ["no_connect", "label", "global_label"]
+            .iter()
+            .map(|k| n.all(k).count())
+            .sum::<usize>()
+    };
     ensure!(
         parsed.all("symbol").count() + parsed.all("wire").count() + op.remove.len()
             - unjoined.len()
@@ -1127,11 +1282,8 @@ fn write(
                 + op.symbols.iter().filter(|a| a.id.is_none()).count()
             && parsed.all("junction").count() + unjoined.len()
                 == n.all("junction").count() + op.junctions.len()
-            && parsed.all("no_connect").count() + parsed.all("label").count() + unflagged
-                == n.all("no_connect").count()
-                    + n.all("label").count()
-                    + op.no_connect_at.len()
-                    + op.labels_at.len(),
+            && marks(&parsed) + unflagged
+                == marks(&n) + op.flags_at.len() + op.no_connect_at.len() + op.labels_at.len(),
         "schematic readback failed"
     );
     if op.junctions.is_empty() && unjoined.is_empty() {

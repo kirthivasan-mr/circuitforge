@@ -53,9 +53,9 @@ def closed():
     for (
         name
     ) in "open inspect draft layout validate transaction preview manufacture".split():
-        assert tool(name) == dict(
-            error="Open or create a project in CircuitForge first"
-        )
+        # Agents are told to make the project here, not in their own workspace.
+        said = tool(name)["error"]
+        assert "No project is open in CircuitForge" in said and "cf_open with new" in said, said
 
 
 def template():

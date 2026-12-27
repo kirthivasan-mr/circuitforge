@@ -12,6 +12,7 @@ mod dialog;
 #[cfg(windows)]
 mod native;
 mod project;
+mod update;
 mod workspace;
 use anyhow::Result;
 use serde_json::json;

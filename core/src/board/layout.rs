@@ -109,6 +109,8 @@ pub struct Options {
     pub round: bool,
     /// Move overlapping parts apart instead of refusing them.
     pub spread: bool,
+    /// Placements count from the top left corner of the board, not of the sheet.
+    pub corner: bool,
     /// References that are left for a later layout.
     pub not_placed: BTreeSet<String>,
     /// Symbols whose footprints leave a board that already has parts.
@@ -415,6 +417,22 @@ fn build(
     netlist
         .components
         .sort_by(|a, b| a.reference.cmp(&b.reference));
+    let shifted: Vec<Placement>;
+    let placements = if options.corner {
+        let step = |v: i64| (v as f64 / placement::GRID as f64).round() as i64 * placement::GRID;
+        shifted = placements
+            .iter()
+            .cloned()
+            .map(|mut p| {
+                p.x_nm += step(limits[0][0]);
+                p.y_nm += step(limits[1][0]);
+                p
+            })
+            .collect();
+        shifted.as_slice()
+    } else {
+        placements
+    };
     let overrides = placement::overrides(&netlist, placements, &limits)?;
     let mut plan = placement::Plan::new(limits);
     plan.round = round;
@@ -673,6 +691,7 @@ fn build(
             area: options.area,
             round: options.round,
             spread: false,
+            corner: false,
             not_placed: not_placed.clone(),
             remove: BTreeSet::new(),
         };
@@ -703,7 +722,7 @@ fn build(
         return Ok(Populated {
             text: edit::apply(pcb, vec![(end..end, extra)])?,
             edges: plan.edges,
-            placements: None,
+            placements: options.corner.then(|| placements.to_vec()),
             not_placed,
             changes: None,
         });
@@ -722,7 +741,7 @@ fn build(
     Ok(Populated {
         text,
         edges: plan.edges,
-        placements: None,
+        placements: options.corner.then(|| placements.to_vec()),
         not_placed,
         changes: None,
     })

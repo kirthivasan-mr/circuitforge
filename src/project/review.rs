@@ -7,7 +7,8 @@ const MAX_FIXES: usize = 3;
 const NEW_TASK_MS: u64 = 60 * 60 * 1000;
 /// Advisories an agent can act on. The rest are returned as notes, including
 /// plane gaps, which two-layer boards cannot avoid.
-const FIXABLE: [&str; 7] = [
+const FIXABLE: [&str; 14] = [
+    "split_pour",
     "narrow_track",
     "few_vias",
     "hot_part",
@@ -15,12 +16,20 @@ const FIXABLE: [&str; 7] = [
     "over_rating",
     "distant_decoupling",
     "crystal_ground_mismatch",
+    "voltage_spacing",
+    "annular_ring",
+    "via_aspect",
+    "solid_through_pad",
+    "needless_via",
+    "many_vias",
 ];
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 struct State {
     loads: board::Loads,
+    /// What the datasheet of each part says.
+    facts: std::collections::BTreeMap<String, board::Facts>,
     /// Revisions reviewed for the current task, oldest first.
     rounds: Vec<String>,
     last_ms: u64,
@@ -42,8 +51,13 @@ fn count(state: &mut State, revision: &str, now: u64, restart: bool) -> usize {
     state.rounds.len() - 1
 }
 /// What the agent does next.
-fn verdict(total: usize, done: usize) -> (&'static str, &'static str) {
-    if total == 0 {
+fn verdict(total: usize, done: usize, unknown: bool) -> (&'static str, &'static str) {
+    if total == 0 && unknown {
+        (
+            "incomplete",
+            "The checks that ran found nothing, but the numbers in missing were never stated, so current, heat or the datasheet was not checked there. State them: currents_a and power_w in this call, 0 for negligible, and datasheet facts with cf_inspect datasheet. Ask the user for what you cannot find. Then run this review again. Do not call the board checked before.",
+        )
+    } else if total == 0 {
         (
             "clear",
             "The checks found nothing to fix. Look at the pictures. If they show a real problem, fix it with cf_draft, commit and review again. Otherwise report the result, the loads you used and what is still unknown.",
@@ -96,7 +110,52 @@ fn sort_findings(v: &Value) -> (Vec<Value>, Vec<Value>) {
             .into_iter()
             .filter(|i| i["kind"] != "distant_decoupling"),
     );
-    (todo, notes)
+    (join(todo), notes)
+}
+/// What can damage the board or stop it from working comes first. Many findings
+/// of one kind become one item, so they do not hide the others.
+fn join(mut todo: Vec<Value>) -> Vec<Value> {
+    const FIRST: [&str; 9] = [
+        "unrouted",
+        "drc",
+        "split_pour",
+        "over_rating",
+        "hot_part",
+        "narrow_track",
+        "voltage_spacing",
+        "few_vias",
+        "thermal_vias",
+    ];
+    const MANY: usize = 5;
+    let kind = |v: &Value| v["kind"].as_str().unwrap_or_default().to_owned();
+    todo.sort_by_key(|t| {
+        let k = kind(t);
+        FIRST.iter().position(|f| *f == k).unwrap_or(FIRST.len())
+    });
+    let mut out: Vec<Value> = vec![];
+    for item in &todo {
+        let k = kind(item);
+        let same: Vec<&Value> = todo.iter().filter(|t| kind(t) == k).collect();
+        // Items with a ready fix are needed one by one.
+        if k.is_empty() || k == "drc" || same.len() < MANY || !item["fix"].is_null() {
+            out.push(item.clone());
+        } else if !out.iter().any(|o| o["kind"] == k.as_str()) {
+            let mut one = item.clone();
+            one["count"] = json!(same.len());
+            one["message"] = json!(format!(
+                "{} places of this kind, see places. The first: {}",
+                same.len(),
+                item["message"].as_str().unwrap_or(&k)
+            ));
+            let places = same.iter().map(|t| match t["message"].as_str() {
+                Some(m) => json!(m),
+                None => json!(t["reference"]),
+            });
+            one["places"] = places.collect();
+            out.push(one);
+        }
+    }
+    out
 }
 
 impl Project {
@@ -125,6 +184,48 @@ impl Project {
     pub(super) fn loads(&self) -> board::Loads {
         self.review_state().loads
     }
+    pub(super) fn facts(&self) -> std::collections::BTreeMap<String, board::Facts> {
+        self.review_state().facts
+    }
+    /// The facts against the saved schematic. Empty for a board without one.
+    fn saved_datasheets(&self, revision: &str, loads: &board::Loads) -> Result<Value> {
+        let sch = Path::new(&self.name).with_extension("kicad_sch");
+        if !self.root.join(&sch).is_file() {
+            return Ok(json!({}));
+        }
+        fs::create_dir_all(&self.store)?;
+        // KiCad works on a copy.
+        let temp = tempfile::tempdir_in(&self.store)?;
+        let base = temp.path().join("base");
+        fs::create_dir(&base)?;
+        ensure!(tree(&self.root, Some(&base))? == revision, CHANGED);
+        self.datasheets(temp.path(), &base.join(sch), loads)
+    }
+    /// Keep what the datasheets say and compare it with the saved schematic. An
+    /// entry replaces the earlier one for its part, null removes it.
+    pub fn state_facts(&self, revision: &str, new: &Value) -> Result<Value> {
+        let mut state = self.review_state();
+        if !new.is_null() {
+            for (part, v) in new
+                .as_object()
+                .context("facts expected an object by reference")?
+            {
+                if v.is_null() {
+                    state.facts.remove(part);
+                    continue;
+                }
+                let facts: board::Facts = serde_json::from_value(v.clone())
+                    .with_context(|| format!(r#"facts for {part}, expected {{"source":"<link>, p. 12","supply_v":[1.7,3.6],"pins":[{{"pin":"VDD","part":"capacitor","value":"100nF","count":1,"to":"GND"}},{{"pin":"BOOT0","to":"GND"}}]}}"#))?;
+                facts.check(part)?;
+                state.facts.insert(part.clone(), facts);
+            }
+            self.save_review(&state)?;
+        }
+        let mut out = self.saved_datasheets(revision, &state.loads)?;
+        out["revision"] = json!(revision);
+        out["facts"] = json!(state.facts);
+        Ok(out)
+    }
     /// Add loads and return all that are known for this project.
     pub(super) fn state_loads(&self, text: &str, new: &board::Loads) -> Result<board::Loads> {
         let mut state = self.review_state();
@@ -150,6 +251,8 @@ impl Project {
         self.save_review(&state)?;
 
         let (mut todo, notes) = sort_findings(v);
+        let sheets = self.saved_datasheets(revision, &state.loads)?;
+        todo.extend(sheets["findings"].as_array().cloned().unwrap_or_default());
         let total = todo.len();
         todo.truncate(40);
         let mut marks = vec![];
@@ -159,11 +262,22 @@ impl Project {
                 item["mark"] = json!(marks.len());
             }
         }
-        let (status, next) = verdict(total, done);
+        let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+        let missing = json!({
+            "currents":list(&v["loads"]["unknown"]["currents"]),
+            "power":list(&v["loads"]["unknown"]["power"]),
+            "datasheets":list(&sheets["missing"]),
+        });
+        let unknown = missing
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|l| *l != json!([]));
+        let (status, next) = verdict(total, done, unknown);
         Ok(json!({
             "revision":revision,"status":status,"fix_rounds_done":done,"max_fix_rounds":MAX_FIXES,
             "todo":todo,"todo_total":total,"notes":notes,"unrouted":v["unrouted"],
-            "loads":v["loads"],"marks_mm":marks,"next":next,
+            "missing":missing,"loads":v["loads"],"marks_mm":marks,"next":next,
             "look_for":["power tracks that get thin or squeeze through a gap","long detours, sharp corners and tracks crowding pads","single vias on power or ground paths","small or cut-up copper around parts that get warm","ground areas joined only by a thin strip"],
             "note":quality::NOTICE
         }))
@@ -185,10 +299,11 @@ mod tests {
         assert_eq!(count(&mut s, "e", 10_000_005, true), 0);
         assert_eq!(count(&mut s, "f", 10_000_006, false), 1);
         assert_eq!(count(&mut s, "g", 10_000_007 + NEW_TASK_MS, false), 0);
-        assert_eq!(verdict(2, 0).0, "fix");
-        assert_eq!(verdict(2, MAX_FIXES - 1).0, "fix");
-        assert_eq!(verdict(2, MAX_FIXES).0, "stop");
-        assert_eq!(verdict(0, MAX_FIXES).0, "clear");
+        assert_eq!(verdict(2, 0, true).0, "fix");
+        assert_eq!(verdict(2, MAX_FIXES - 1, false).0, "fix");
+        assert_eq!(verdict(2, MAX_FIXES, false).0, "stop");
+        assert_eq!(verdict(0, MAX_FIXES, false).0, "clear");
+        assert_eq!(verdict(0, 0, true).0, "incomplete");
     }
     #[test]
     fn splits_work_from_notes() {
@@ -213,5 +328,26 @@ mod tests {
         assert_eq!(place(&todo[1]), Some([4., 7.]));
         assert_eq!(place(&todo[2]), Some([1., 2.]));
         assert_eq!(place(&todo[0]), None);
+    }
+    #[test]
+    fn heat_comes_first_and_repeated_notes_become_one() {
+        let far = |i: usize| json!({"kind":"distant_decoupling","message":format!("C{i} is far.")});
+        let mut all: Vec<Value> = (0..70).map(far).collect();
+        all.push(json!({"kind":"needless_via","fix":{}}));
+        all.push(json!({"kind":"narrow_track"}));
+        all.push(json!({"kind":"hot_part"}));
+        let (todo, _) = sort_findings(&json!({"advisories":all}));
+        let kinds: Vec<_> = todo.iter().map(|t| t["kind"].as_str().unwrap()).collect();
+        assert_eq!(
+            kinds,
+            [
+                "hot_part",
+                "narrow_track",
+                "distant_decoupling",
+                "needless_via"
+            ]
+        );
+        assert_eq!(todo[2]["count"], 70);
+        assert_eq!(todo[2]["places"].as_array().unwrap().len(), 70);
     }
 }

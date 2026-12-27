@@ -19,7 +19,7 @@ pub(super) type Limits = [[i64; 2]; 2];
 /// Outline of the blank CircuitForge template.
 pub(super) const LIMITS: Limits = [[10 * MM, 110 * MM], [10 * MM, 80 * MM]];
 const SIDES: [&str; 4] = ["left", "right", "top", "bottom"];
-const GRID: i64 = 5_000;
+pub(super) const GRID: i64 = 5_000;
 /// Default clearance and rounding when the outline is fitted to the courtyards.
 const MARGIN: i64 = 3 * MM;
 const FIT_GRID: i64 = 100_000;
@@ -111,6 +111,9 @@ impl Bounds {
         Ok(bounds)
     }
 
+    pub(super) fn corners(self) -> [Point; 2] {
+        [self.lo, self.hi]
+    }
     /// The room a part that is already on the board takes, in board coordinates.
     /// Parts on the back only block their through holes. None when nothing is in the way.
     pub(super) fn occupied(fp: &Node) -> Result<Option<Self>> {
@@ -312,7 +315,7 @@ pub(super) fn overrides<'a>(
         ensure!(
             (limits[0][0]..=limits[0][1]).contains(&p.x_nm)
                 && (limits[1][0]..=limits[1][1]).contains(&p.y_nm),
-            "off-board placement for {r}: the board area is x {} to {} mm and y {} to {} mm. For a larger board pass board with width_nm and height_nm",
+            "off-board placement for {r}: the board area is x {} to {} mm and y {} to {} mm. For positions from the top left corner of the board pass origin:\"board\" to cf_layout. For a larger board pass board with width_nm and height_nm",
             limits[0][0] as f64 / 1e6,
             limits[0][1] as f64 / 1e6,
             limits[1][0] as f64 / 1e6,
@@ -465,8 +468,15 @@ impl<'a> Plan<'a> {
     /// Move overlapping parts to the nearest free place, keeping rotations and
     /// board-edge alignment. Parts that already fit stay where they are. The
     /// second list names the parts that fit nowhere.
+    /// With room for reference text between the parts where the board allows it.
     pub(super) fn spread(&self) -> Result<(Vec<Placement>, Vec<String>)> {
-        const GAP: i64 = 250_000;
+        let roomy = self.spread_by(1_200_000)?;
+        if roomy.1.len() == self.left_out.len() {
+            return Ok(roomy);
+        }
+        self.spread_by(250_000)
+    }
+    fn spread_by(&self, gap: i64) -> Result<(Vec<Placement>, Vec<String>)> {
         let mut poses = self.poses.clone();
         let mut left_out = self.left_out.clone();
         let rects: Vec<Bounds> = self.actual.iter().map(|(_, b)| *b).collect();
@@ -484,7 +494,7 @@ impl<'a> Plan<'a> {
                 continue;
             }
             if part.edge.is_some() {
-                let Some(by) = self.along_edge(part, &set, GAP) else {
+                let Some(by) = self.along_edge(part, &set, gap) else {
                     left_out.push(poses[i].reference.clone());
                     continue;
                 };
@@ -507,8 +517,8 @@ impl<'a> Plan<'a> {
                     -up(part.hi[axis] + EDGE_GAP + 1 - hi),
                 ];
                 for b in &set {
-                    by.push(up(b.hi[axis] + GAP - part.lo[axis]));
-                    by.push(-up(part.hi[axis] + GAP - b.lo[axis]));
+                    by.push(up(b.hi[axis] + gap - part.lo[axis]));
+                    by.push(-up(part.hi[axis] + gap - b.lo[axis]));
                 }
                 by.sort_by_key(|v| v.abs());
                 by.dedup();
@@ -528,8 +538,8 @@ impl<'a> Plan<'a> {
                     let mut to = part;
                     to.shift([x, y]);
                     let mut wide = to;
-                    wide.lo = wide.lo.map(|v| v - GAP + 1);
-                    wide.hi = wide.hi.map(|v| v + GAP - 1);
+                    wide.lo = wide.lo.map(|v| v - gap + 1);
+                    wide.hi = wide.hi.map(|v| v + gap - 1);
                     if self.free(to) && !set.iter().any(|b| wide.overlaps(*b)) {
                         best = Some((d, [x, y]));
                     }

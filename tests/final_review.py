@@ -102,7 +102,9 @@ try:
 
     first, images = pictures("cf_inspect", query="review")
     vcc = pads["BT1.1"]["net"]
-    assert first["status"] == "clear" and images, first
+    # Nothing is wrong, but nothing is known about the loads either.
+    assert first["status"] == "incomplete" and images, first
+    assert vcc in first["missing"]["currents"] and "D1" in first["missing"]["power"], first["missing"]
     assert vcc in first["loads"]["unknown"]["currents"]
     assert "D1" in first["loads"]["unknown"]["power"]
     assert "error" in tool("cf_inspect", query="review", currents_a={"NOPE": 1})
@@ -114,7 +116,9 @@ try:
     assert found["status"] == "fix" and found["fix_rounds_done"] == 0
     todo = {t["kind"]: t for t in found["todo"]}
     assert set(todo) == {"narrow_track", "hot_part"}, todo
-    assert todo["narrow_track"]["mark"] == 1 and len(images) >= 2
+    # A part that gets too hot comes before a thin track.
+    assert [t["kind"] for t in found["todo"]] == ["hot_part", "narrow_track"], found["todo"]
+    assert todo["narrow_track"]["mark"] in (1, 2) and len(images) >= 2
     print("Review", [t["message"] for t in found["todo"]], flush=True)
 
     # The ready copper edit passes KiCad, and the draft check reuses the loads.
@@ -133,7 +137,9 @@ try:
         zones=[dict(net=vcc, layer="B.Cu", clearance_nm=300000)],
     )
     commit(cooled)
-    third = tool("cf_inspect", query="review")
+    # Clear only once every load is stated, the ground current too.
+    assert tool("cf_inspect", query="review")["status"] == "incomplete"
+    third = tool("cf_inspect", query="review", currents_a={"GND": 0.5}, power_w={"D1": 0, "BT1": 0})
     assert third["status"] == "clear" and third["fix_rounds_done"] == 2, third["todo"]
 
     print("PASS review pictures, loads and fixes")

@@ -26,7 +26,8 @@
       <button id="open" data-i="folder" disabled>Open project</button><span class="slash">/</span
       ><strong id="file">PCB editor</strong><small id="dirty"></small>
       <div class="grow"></div>
-      <button id="mcp" data-i="net" title="Let Claude, Codex, Cursor and other coding agents work on this project">Connect agents</button
+      <button id="updateApp" data-i="download" hidden>Update</button
+      ><button id="mcp" data-i="net" title="Let Claude, Codex, Cursor and other coding agents work on this project">Connect agents</button
       ><button id="chat" data-i="spark">AI chat</button
       ><button id="save" class="primary" data-i="export" title="Run KiCad checks and save when they pass" disabled>Save project</button>
       <div id="winctl" hidden>
@@ -117,6 +118,7 @@
         </div>
         <div id="viewer" class="grow" hidden>
           <div id="space"></div>
+          <div id="viewLoad" role="status" hidden><i class="turning"></i><b id="viewStep"></b><ol><li data-step="export">KiCad builds the 3D model</li><li data-step="read">Read the parts</li><li data-step="prepare">Draw the board</li></ol><div class="slide"></div><span id="viewTime"></span></div>
           <div id="viewProblem" role="alert" hidden><b>The 3D view could not be shown</b><p id="viewWhy"></p><button id="viewAgain">Try again</button></div>
           <div class="viewbar">
             <span id="viewStatus" role="status"></span>
@@ -143,7 +145,9 @@
           <div class="tabs">
             <button class="active" id="activity">Activity</button><button id="issues" title="Run KiCad design checks">Design checks</button
             ><button id="erc" title="Check saved schematic in KiCad">ERC</button
-            ><button id="changes">Changes</button>
+            ><button id="changes">Changes</button
+            ><button id="agentErrors" title="What the agent still has to fix" hidden>Agent errors</button
+            ><button id="agentNotes" title="Advice from the last review. These are not errors" hidden>Review notes</button>
             <div class="grow"></div>
             <button id="expand" title="Resize panel" data-i="up"></button>
           </div>
@@ -233,7 +237,7 @@
           <ol class="track">
             <li><b>Ask</b><span>Tell your agent what to build, or draw it yourself.</span></li>
             <li><b>Draft</b><span>The change is made on a copy, so your files are safe.</span></li>
-            <li><b>Check</b><span>KiCad runs its own design rules. New errors block the save.</span></li>
+            <li><b>Check</b><span>KiCad runs its own design rules. Errors are listed, and the work is saved with them.</span></li>
             <li><b>Save</b><span>Your KiCad files are updated. An agent's change can be undone.</span></li>
           </ol>
           <p id="welcomeKicad"></p>
@@ -327,6 +331,13 @@
       </details>
       </div></div>
       <div class="ends"><button id="mcpHow">How this works</button><button id="mcpClose">Close</button></div>
+    </dialog>
+    <dialog id="updateDlg">
+      <h2 id="updateTitle"></h2>
+      <p id="updateText"></p>
+      <div id="updateNotes" tabindex="0" aria-label="What is new"></div>
+      <p id="updateStatus" role="status"></p>
+      <div class="ends"><button id="updateLater">Later</button><button id="updateNow" class="primary"></button></div>
     </dialog>
     <dialog id="fabSetup">
       <h2>Fabrication profile</h2>

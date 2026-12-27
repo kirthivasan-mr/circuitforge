@@ -1,10 +1,10 @@
-# CircuitForge 0.4.9
+# CircuitForge 0.4.11
 
 See the [README](../README.md) for installation and connecting agents. Sections with a date describe the feature as it was added.
 
 ## Live projects and agents
 
-1. Call `cf_open` without arguments or `cf_inspect {"query":"summary"}`. The server reads the atomic selection file at `%LOCALAPPDATA%\CircuitForge\active-project.json` at startup and before each call. The most recently opened project wins. A session lock prevents binding to a dead workspace. Without a live selection tools return “Open or create a project in CircuitForge first”. Check `project_path` and request a fresh revision on `project_changed`.
+1. Call `cf_open` without arguments or `cf_inspect {"query":"summary"}`. The server reads the atomic selection file at `%LOCALAPPDATA%\CircuitForge\active-project.json` at startup and before each call. The most recently opened project wins. A session lock prevents binding to a dead workspace. Without a live selection every tool tells the agent not to design in its own folder. For a new design it calls `cf_open {"new":{"name":"..."}}`, which makes the project in the CircuitForge folder and shows it: in a window that has no project open, otherwise in a new window. `cf_inspect {"query":"guide"}` returns the design method. Check `project_path` and request a fresh revision on `project_changed`.
 2. Stage edits with `cf_draft`, review validation, and commit with `cf_transaction` using the transaction ID and digest. Save and undo operate in place. Each changed file is replaced atomically, with rollback on ordinary write failures. If a multi-file write is interrupted, repeat the same commit or undo to finish it. It refuses if one of those files was edited meanwhile. The transaction's base snapshot stays available. Keep `.circuitforge` with the project. It holds checkpoints, tickets, receipts, and `agent-feed.jsonl` outside the revision digest. The window loads committed changes automatically when idle. Finish local edits or exit previews first. While an agent works, its drafts show read-only by themselves.
 3. The explicit `CircuitForge.exe board.kicad_pcb mcp` command and board-specific CLI retain the legacy export workflow. Only forward exports can be opened by path. Live mode returns to the GUI selection on the next call.
 
@@ -76,6 +76,7 @@ CircuitForge runs a local Rust process and shows the workspace in its own framel
 - **Title bar.** The header acts as the title bar. Drag an empty part of it to move the window; double-click to maximize or restore. Window snapping works as usual.
 - **Window buttons.** Minimize, maximize/restore and close follow **Save project**. Close asks first when draft changes have not been saved.
 - **Resize.** Drag the window edges when it is not maximized. Drag the edges between the left panel, canvas, right panel and activity log to resize panels; double-click an edge to reset it. Panel sizes reset on the next start.
+- **Update.** An **Update** button appears in the header only while a newer release is published on GitHub. Otherwise it is hidden, also when you are offline. It shows what is new. **Update now** downloads the setup file, compares it with the checksum of the release, opens it and closes CircuitForge. Save your changes first. A portable copy opens the release page instead. CircuitForge asks GitHub at the start and every six hours, and sends nothing about you or your project. Set `CIRCUITFORGE_UPDATES=off` to turn this off.
 - **Links** in the workspace open in your default browser.
 - **Data.** The window keeps its WebView2 profile in `%LOCALAPPDATA%\CircuitForge\WebView2`. The uninstaller removes it.
 
@@ -123,8 +124,27 @@ Parts without a free place are listed in `not_placed` and left out. They are nev
 
 A width, height or diameter that was asked for is remembered in the project file. A draft with another shape or size is blocked with the finding `outline_changed` until the user agrees and the agent sends `"accept":["outline_changed"]`. A saved circle always counts as asked for. A rectangle saved by version 0.4.8 or older is protected once its size is stated again.
 
+### More copper layers need the user's yes
+
+A draft with more copper layers than the saved board is blocked with the finding `layers_added` until the agent sends `"accept":["layers_added"]`. Choosing a profile in **Fabrication profile** in the editor counts as the yes.
+
+### Draw a readable schematic
+
+- **One symbol for each rail.** `sheets[].rails:[{"pins":["U1.VDD","U1.VBAT"],"power":"power:+3V3"}]` draws one wire along pins in a row, with one power symbol. `label` instead of `power` does it for any other net. `validation.repeated_power` names rows of separate symbols and has the edit that replaces them.
+- **Titled blocks.** `sheets[].groups:[{"title":"MCU Reset","parts":["SW1","R3","C7"]}]` draws a blue frame with its title. The same title moves the frame, an empty list removes it, and a frame grows when something is added to its parts.
+- **Text.** Reference and value of new symbols move to a free place. `validation.crowded_text` lists what still overlaps. On the board, references move clear of parts, pads and other text: `validation.silk_text`.
+
+### Follow the datasheet
+
+`cf_inspect {"query":"datasheet","facts":{"U1":{"source":"link, p. 12","supply_v":[2.0,3.6],"pins":[{"pin":"VDD","part":"capacitor","value":"100nF","count":3,"to":"GND"}]}}}` records what a datasheet asks for. Every sheet draft and the final review compare the schematic with it. The review stays `incomplete` while an IC or transistor has no facts, or a load is not stated. CircuitForge cannot tell whether the agent copied the datasheet correctly, so check the source it names.
+
+### IPC-2221 checks
+
+The review applies selected rules: track and via current, spacing by voltage (table 6-1), a copper ring of at least 0.15 mm around via holes, via holes no deeper than 8 times their width, and spokes on through pads in a pour. It also names layer changes that are not needed, with the edit that removes them. This is not a certificate of conformity. Mains and safety insulation need their own standard.
+
 ### Keep the design inside KiCad's sheet
 
+- **Arranged blocks.** When a drawing starts on an empty sheet and every part is in a group, CircuitForge lines up the blocks and their parts in rows, gives the sheet a title, and draws supply and ground labels as power symbols and other nets as flags. The nets stay as they were sent. `arrange:false` keeps the positions of the draft, and `validation.sheets_fitted` says what was done.
 - **Schematic.** The editor shows the paper and its frame. If a drawing does not fit, saving gives it a larger sheet, from A4 up to A0. A drawing on a sheet that was still empty also moves to the middle. `validation.sheets_fitted` has the new size and the distance, so read the positions again before adding to the sheet. Parts that were already saved are not moved.
 - **Board.** The sheet of a new project follows the outline, so the board stays in the middle. If you choose another sheet size in KiCad, it stays. Boards from 0.4.8 and older start at 10 mm, where the frame is, and are not moved.
 
@@ -212,7 +232,7 @@ Saving never waits for a finished design. **Save project** and an agent's commit
 
 CircuitForge looks at the project folder every two seconds. When another program or an agent changes the design and you have no unsaved edits, the project reloads by itself and keeps your view. With unsaved edits it asks first: a message offers **Discard my edits and reload**, and nothing is thrown away until you click it. Files that are not part of the design, such as notes, do not affect an unsaved draft.
 
-If the 3D view cannot open the board, it says why and offers **Try again**.
+While KiCad builds the model, a panel shows the current step and the time that has passed. If the 3D view cannot open the board, it says why and offers **Try again**.
 
 ## Review an agent proposal
 

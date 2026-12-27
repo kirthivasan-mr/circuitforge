@@ -320,6 +320,36 @@ pub(super) fn review_loads(text: &str, validation: &mut Value, loads: &board::Lo
     Ok(())
 }
 
+/// Spacing by voltage, holes, solder reliefs and layer changes that are not needed.
+pub(super) fn review_ipc(
+    text: &str,
+    validation: &mut Value,
+    loads: &board::Loads,
+    settings: &Value,
+) -> Result<()> {
+    let rule = settings["board"]["design_settings"]["rules"]["min_clearance"].as_f64();
+    let class = settings["net_settings"]["classes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["clearance"].as_f64())
+        .fold(0.2, f64::max);
+    let found = board::ipc_review(text, loads, class.max(rule.unwrap_or(0.)))?;
+    let split = board::router::stitch(text, settings)?;
+    if let Some(all) = validation["advisories"].as_array_mut() {
+        all.extend(split);
+        let mut seen = std::collections::BTreeMap::<String, usize>::new();
+        for f in found {
+            let n = seen.entry(f["kind"].to_string()).or_default();
+            *n += 1;
+            if *n <= 20 {
+                all.push(f);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Ask about tracks that are wider than their current or pad needs.
 pub(super) fn review_widths(
     text: &str,

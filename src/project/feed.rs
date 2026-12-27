@@ -157,12 +157,11 @@ fn session() -> &'static str {
     })
 }
 /// Findings of a review or export in short sentences.
-fn findings(v: &Value) -> Vec<String> {
-    const MOST: usize = 8;
+fn findings(v: &Value, most: usize) -> Vec<String> {
     let all = v.as_array().map_or(&[][..], Vec::as_slice);
     let mut out: Vec<String> = all
         .iter()
-        .take(MOST)
+        .take(most)
         .map(|f| {
             let text = ["message", "description", "error", "kind", "type"]
                 .iter()
@@ -176,8 +175,8 @@ fn findings(v: &Value) -> Vec<String> {
             }
         })
         .collect();
-    if all.len() > MOST {
-        out.push(format!("and {} more", all.len() - MOST));
+    if all.len() > most {
+        out.push(format!("and {} more", all.len() - most));
     }
     out
 }
@@ -273,7 +272,16 @@ pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
             if data["status"].is_string() {
                 e["status"] = data["status"].clone();
                 e["todo"] = data["todo_total"].clone();
-                e["findings"] = json!(findings(&data["todo"]));
+                // Only missing copper and broken rules are errors. The rest of a
+                // review is advice.
+                let (wrong, notes): (Vec<Value>, Vec<Value>) = data["todo"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .partition(|t| matches!(t["kind"].as_str(), Some("unrouted" | "drc")));
+                e["findings"] = json!(findings(&json!(wrong), 8));
+                e["notes"] = json!(findings(&json!(notes), 40));
             }
         }
         "draft" => {
@@ -371,7 +379,7 @@ pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
         "manufacture" => {
             // Findings the user has to accept before files are made.
             if data["needs_acceptance"].is_array() {
-                e["findings"] = json!(findings(&data["issues"]));
+                e["findings"] = json!(findings(&data["issues"], 8));
             }
             for k in ["output", "zip", "path"] {
                 if data[k].is_string() {

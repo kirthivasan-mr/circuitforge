@@ -89,6 +89,10 @@ pub const CHANGED: &str = "The project files changed since they were last read. 
 const OUTLINE: &str = "circuitforge_outline";
 /// The kind of finding for another outline, and what `accept` calls it.
 const OUTLINE_CHANGED: &str = "outline_changed";
+/// More copper layers than the saved board. They cost money, so the user decides.
+const LAYERS_ADDED: &str = "layers_added";
+/// Findings only the user can accept.
+const ACCEPT: [&str; 2] = [OUTLINE_CHANGED, LAYERS_ADDED];
 const NOT_SAVED: &str = "This draft changes the board outline the user asked for, so it is not saved. Ask the user first";
 /// Drafts with errors are saved too. Records of older versions only say `allowed`.
 fn savable(check: &Value) -> bool {
@@ -304,7 +308,12 @@ fn footprint(project: &Path, id: &str) -> Result<String> {
         .map(|r| r.join(&relative))
         .find(|p| p.is_file())
         .with_context(|| {
-            format!("Missing {id}. Install KiCad 10 footprints or set KICAD10_FOOTPRINT_DIR")
+            let library = format!("{group}.pretty");
+            if roots.iter().any(|r| r.join(&library).is_dir()) {
+                format!("Missing {id}. KiCad's library {group} has no footprint {name}")
+            } else {
+                format!("Missing {id}. Install KiCad 10 footprints or set KICAD10_FOOTPRINT_DIR")
+            }
         })?;
     fs::read_to_string(path).context("cannot read KiCad footprint")
 }
@@ -916,20 +925,33 @@ impl Project {
             self.refill(temp.path(), &base)?;
             text = fs::read_to_string(&file)?
         }
+        let settings: Value = serde_json::from_slice(&fs::read(file.with_extension("kicad_pro"))?)?;
         quality::review(
             &text,
             &mut validation,
             None,
             &report,
-            &serde_json::from_slice(&fs::read(file.with_extension("kicad_pro"))?)?,
+            &settings,
             &model,
             zones,
         )?;
         let loads = self.loads();
         quality::review_loads(&text, &mut validation, &loads)?;
         quality::review_widths(&text, &mut validation, &loads)?;
+        quality::review_ipc(&text, &mut validation, &loads, &settings)?;
         ensure!(tree(&self.root, None)? == revision, CHANGED);
         Ok(json!({"revision":revision,"validation":validation}))
+    }
+    /// The stated datasheet facts against a schematic.
+    fn datasheets(&self, dir: &Path, sch: &Path, loads: &board::Loads) -> Result<Value> {
+        let out = dir.join("facts.net");
+        kicad(
+            sch,
+            &out,
+            &["sch", "export", "netlist", "--format", "kicadsexpr"],
+        )?;
+        let netlist = board::resolved(&fs::read_to_string(out)?)?;
+        Ok(board::datasheet_review(&netlist, &self.facts(), loads))
     }
     fn populate(
         &self,
@@ -1062,7 +1084,7 @@ impl Project {
             moves,
             mut routes,
             copper: copper_edit,
-            sheets,
+            mut sheets,
             mut zones,
             layout_again,
         } = d;
@@ -1071,8 +1093,11 @@ impl Project {
             "placements require layout"
         );
         let placements = placements.as_slice();
-        if let Some(other) = accept.iter().find(|a| *a != OUTLINE_CHANGED) {
-            anyhow::bail!("accept has an unknown entry {other}. Use {OUTLINE_CHANGED}");
+        if let Some(other) = accept.iter().find(|a| !ACCEPT.contains(&a.as_str())) {
+            anyhow::bail!(
+                "accept has an unknown entry {other}. Use {}",
+                ACCEPT.join(" or ")
+            );
         }
         ensure!(
             !sync_pcb
@@ -1085,8 +1110,8 @@ impl Project {
             "review PCB sync separately from copper edits"
         );
         ensure!(
-            autoroute.is_none() || (!sync_pcb && sheets.is_empty() && routes.is_empty()),
-            "autoroute requires a separate PCB draft"
+            autoroute.is_none() || (!sync_pcb && sheets.is_empty()),
+            "autoroute requires a separate PCB draft: leave out sheets and sync_pcb"
         );
         let count = usize::from(
             board.is_some()
@@ -1109,15 +1134,12 @@ impl Project {
                         + s.connect.len()
                         + s.labels.len()
                         + s.no_connect.len()
+                        + s.rails.len()
+                        + s.groups.len()
+                        + usize::from(s.arrange.is_some())
                 })
                 .sum::<usize>();
         ensure!((1..=1024).contains(&count), "empty or oversized draft");
-        let issues = sheets
-            .iter()
-            .flat_map(|s| &s.symbols)
-            .filter_map(|a| a.checked().err().map(|e| format!("{}: {e}", a.reference)))
-            .collect::<Vec<_>>();
-        ensure!(issues.is_empty(), "{}", issues.join(", "));
         ensure!(moves.len() <= 128, "too many moves");
         let mut ids = std::collections::HashSet::new();
         ensure!(
@@ -1138,6 +1160,14 @@ impl Project {
         ensure!(tree(&base, Some(&candidate))? == revision, CHANGED);
         let p = candidate.join(&self.name);
         let saved = fs::read_to_string(&p)?;
+        // A board without parts has nothing to bring up to date. The sheet edit
+        // is still good work.
+        let nothing_to_sync = sync_pcb && !board::has_parts(&saved)?;
+        ensure!(
+            !nothing_to_sync || !sheets.is_empty(),
+            "this board has no parts yet. Use cf_layout to place them"
+        );
+        let sync_pcb = sync_pcb && !nothing_to_sync;
         let mut edges = vec![];
         let mut left_out = vec![];
         let mut diff = Value::Null;
@@ -1222,7 +1252,7 @@ impl Project {
         }
         // The outline somebody asked for stays until the user agrees to another one.
         // A circle is never fitted to the parts, so it was always asked for.
-        let mut other_outline = None;
+        let mut ask_user = vec![];
         if let Some(size) = &board {
             let was = if board::is_template(&saved)? {
                 None
@@ -1236,7 +1266,7 @@ impl Project {
                 && was != now
                 && !accept.iter().any(|a| a == OUTLINE_CHANGED)
             {
-                other_outline = Some(json!({
+                ask_user.push(json!({
                     "type":OUTLINE_CHANGED,"severity":"error","items":[],
                     "description":format!(
                         "The board outline was set to {}. This draft changes it to {}. Ask the user before changing it",
@@ -1257,6 +1287,11 @@ impl Project {
                 )?;
             }
         }
+        // Text that a part, a pad or other text would cover moves to a free place.
+        let mut silk = Value::Null;
+        if placed_by_cf && (layout.is_some() || !moves.is_empty() || fit) {
+            (placed, silk) = board::tidy_references(&placed, None)?;
+        }
         let inset = (settings["board"]["design_settings"]["rules"]["min_copper_edge_clearance"]
             .as_f64()
             .unwrap_or(0.5)
@@ -1269,7 +1304,12 @@ impl Project {
             } else {
                 placed
             };
-
+            // Drawn tracks come first. The router works around them.
+            let placed = if routes.is_empty() {
+                placed
+            } else {
+                board::edit_pcb(&placed, &[], &routes, &[], uuid)?
+            };
             let (placed, copper, report) = autoroute::run(&placed, &settings, options, uuid)?;
             let with_vias = copper.with_vias(&placed, uuid)?;
             routes = copper.routes;
@@ -1281,6 +1321,20 @@ impl Project {
             board::edit_pcb(&placed, &[], &routes, &zones, uuid)?
         };
         let model = board::inspect(&updated)?;
+        let layers = |m: &Value| {
+            m["layers"].as_array().map_or(0, |l| {
+                l.iter()
+                    .filter(|l| l.as_str().is_some_and(|l| l.ends_with(".Cu")))
+                    .count()
+            })
+        };
+        let (was, now) = (layers(&board::inspect(&saved)?), layers(&model));
+        if now > was && !accept.iter().any(|a| a == LAYERS_ADDED) {
+            ask_user.push(json!({
+                "type":LAYERS_ADDED,"severity":"error","items":[],
+                "description":format!("The board has {was} copper layers. This draft makes it {now}, which costs more. Ask the user before adding layers")
+            }));
+        }
         ensure!(
             moves.iter().all(|m| model["footprints"]
                 .as_array()
@@ -1293,6 +1347,9 @@ impl Project {
         let sch = Path::new(&self.name).with_extension("kicad_sch");
         let mut changed = std::collections::HashSet::new();
         let mut crowded = vec![];
+        let mut crowded_text = vec![];
+        let mut repeated = vec![];
+        let mut grouping = vec![];
         let mut pages = vec![];
         let hierarchy = if sheets.is_empty() {
             (String::new(), json!([]))
@@ -1314,9 +1371,9 @@ impl Project {
                 .is_none()
                 .then(|| format!("/{}/{id}", hierarchy.0))
         };
-        for op in &sheets {
+        for op in &mut sheets {
             ensure!(
-                changed.insert(&op.file)
+                changed.insert(op.file.clone())
                     && fs::read_dir(&base)?
                         .flatten()
                         .any(|e| e.file_name().to_str() == Some(&op.file)
@@ -1326,31 +1383,96 @@ impl Project {
             );
             let path = candidate.join(&op.file);
             let text = fs::read_to_string(&path)?;
-            let external = catalog::definitions(
+            let mut external = catalog::definitions(
                 &candidate,
                 op.symbols
                     .iter()
                     .filter(|a| a.id.is_none())
-                    .map(|a| a.lib.as_str()),
+                    .map(|a| a.lib.as_str())
+                    .chain(op.rails.iter().filter_map(|r| r.power.as_deref())),
             )?;
-            let edited = board::schematic::edit_with(
-                &text,
-                op,
-                sch.file_stem().unwrap().to_str().context("project name")?,
-                instance(&op.file).as_deref(),
-                uuid,
-                &external,
-                |id| footprint(&candidate, id),
-            )?;
-            let new: std::collections::HashSet<String> =
-                op.symbols.iter().map(|s| s.reference.clone()).collect();
-            crowded.extend(board::schematic::crowded(&edited, &new)?);
             // A sheet that was still empty may move as a whole.
             let was = board::schematic::scene(&text)?;
             let fresh = ["symbols", "wires", "annotations"]
                 .iter()
                 .all(|k| was[*k].as_array().is_none_or(Vec::is_empty));
-            let (edited, mut report) = board::keep_on_sheet(&edited, fresh)?;
+            let wrong = board::schematic::part_mistakes(
+                &text,
+                op,
+                &external,
+                |id| footprint(&candidate, id),
+                |def, asked| catalog::fitting(&candidate, def, asked),
+            )?;
+            ensure!(
+                wrong.len() < 2,
+                "{} mistakes in the parts. Correct all of them in one draft:\n{}",
+                wrong.len(),
+                wrong.join("\n")
+            );
+            ensure!(wrong.is_empty(), "{}", wrong[0]);
+            let asked = op.arrange;
+            if asked.is_none() && fresh && board::schematic::all_in_blocks(op) {
+                op.arrange = Some(true);
+            }
+            if op.arrange == Some(true) && fresh {
+                external.extend(catalog::supplies(
+                    &candidate,
+                    op.labels.iter().map(|l| l.text.trim()),
+                ));
+            }
+            let draw = |op: &board::schematic::SheetEdit| {
+                board::schematic::edit_with(
+                    &text,
+                    op,
+                    sch.file_stem()
+                        .and_then(|s| s.to_str())
+                        .context("project name")?,
+                    instance(&op.file).as_deref(),
+                    &mut uuid,
+                    &external,
+                    |id| footprint(&candidate, id),
+                )
+            };
+            let mut edited = draw(op);
+            let mut kept_places = None;
+            if edited.is_err() && asked.is_none() && op.arrange == Some(true) {
+                // Drawn as it was sent, when it cannot be arranged. An error in the
+                // parts themselves comes up again here.
+                op.arrange = None;
+                kept_places = edited.err().map(|e| format!("{e:#}"));
+                edited = draw(op);
+            }
+            let edited = edited?;
+            let arranged = op.arrange == Some(true);
+            if arranged {
+                let now = board::schematic::scene(&edited)?;
+                pages.push(json!({"file":op.file,"arranged":true,"paper_mm":now["paper"],"message":"The blocks and their parts were lined up. Connections are as you sent them. Read cf_inspect sheet for the new positions before you add to it"}));
+            } else if let Some(why) = kept_places {
+                pages.push(json!({"file":op.file,"arranged":false,"message":format!("The blocks were not lined up: {why}")}));
+            }
+            op.arrange = asked;
+            let new: std::collections::HashSet<String> =
+                op.symbols.iter().map(|s| s.reference.clone()).collect();
+            crowded.extend(board::schematic::crowded(&edited, &new)?);
+            crowded_text.extend(board::schematic::crowded_text(&edited, &new)?);
+            // Arranging already joined the rows that belong together.
+            repeated.extend(
+                board::schematic::repeated_power(&edited)?
+                    .into_iter()
+                    .filter(|_| !arranged)
+                    .map(|mut f| {
+                        f["file"] = json!(op.file);
+                        f
+                    }),
+            );
+            let mut groups = board::schematic::grouping(&edited)?;
+            groups["file"] = json!(op.file);
+            grouping.push(groups);
+            let (edited, mut report) = if arranged {
+                (edited, Value::Null)
+            } else {
+                board::keep_on_sheet(&edited, fresh)?
+            };
             if report.is_object() {
                 report["file"] = json!(op.file);
                 pages.push(report);
@@ -1367,10 +1489,6 @@ impl Project {
             unique_references(&candidate.join(&sch), &new)?;
         }
         if sync_pcb {
-            ensure!(
-                board::has_parts(&updated)?,
-                "this board has no parts yet. Use cf_layout to place them"
-            );
             let options = board::LayoutOptions {
                 remove: sheets
                     .iter()
@@ -1381,7 +1499,9 @@ impl Project {
             let made = self.populate(&candidate, &[], &options)?;
             diff = made.changes.unwrap_or_default();
             left_out = made.not_placed;
-            fs::write(&p, made.text)?;
+            let (text, moved) = board::tidy_references(&made.text, None)?;
+            silk = moved;
+            fs::write(&p, text)?;
         }
         let copper = board.is_some()
             || fab_profile.is_some()
@@ -1435,16 +1555,22 @@ impl Project {
         )?;
         // Errors never keep work from being saved. Only the user can give up an
         // outline they asked for.
-        let can_save = other_outline.is_none();
-        if let Some(finding) = other_outline {
+        let can_save = ask_user.is_empty();
+        if !can_save {
             check["allowed"] = json!(false);
             if let Some(list) = check["blocking_findings"].as_array_mut() {
-                list.push(finding);
+                list.append(&mut ask_user);
             }
         }
         let loads = self.loads();
         if !loads.is_empty() {
             quality::review_loads(&checked_text, &mut check, &loads)?;
+        }
+        if copper {
+            quality::review_ipc(&checked_text, &mut check, &loads, &settings)?;
+        }
+        if !silk.is_null() {
+            check["silk_text"] = silk;
         }
         if !routes.is_empty() || !copper_edit.is_empty() {
             quality::review_widths(&checked_text, &mut check, &loads)?;
@@ -1534,12 +1660,25 @@ impl Project {
             check["allowed"] = json!(check["allowed"] == true && erc["allowed"] == true);
             check["erc"] = erc;
             check["polarity"] = json!(polarity(&candidate.join(&sch))?);
+            if nothing_to_sync {
+                check["pcb_sync"] = json!(
+                    "This board has no parts yet, so only the schematic was changed. Commit it, then use cf_layout to place the parts"
+                );
+            }
             if !pages.is_empty() {
                 check["sheets_fitted"] = json!(pages);
             }
             if !crowded.is_empty() {
                 check["crowded_symbols"] = json!(crowded);
             }
+            if !crowded_text.is_empty() {
+                check["crowded_text"] = json!(crowded_text);
+            }
+            if !repeated.is_empty() {
+                check["repeated_power"] = json!(repeated);
+            }
+            check["grouping"] = json!(grouping);
+            check["datasheets"] = self.datasheets(dir, &candidate.join(&sch), &loads)?;
         }
         check["can_save"] = json!(can_save);
         check["state"] = self.state_of(&check, &candidate)?;
@@ -1567,7 +1706,10 @@ impl Project {
     fn state_of(&self, check: &Value, candidate: &Path) -> Result<Value> {
         let judged = check["blocking_findings"].as_array().map_or(0, |l| {
             l.iter()
-                .filter(|f| f["severity"] != "error" && f["type"] != OUTLINE_CHANGED)
+                .filter(|f| {
+                    f["severity"] != "error"
+                        && !f["type"].as_str().is_some_and(|t| ACCEPT.contains(&t))
+                })
                 .count()
         });
         let erc = match &check["erc"]["errors"] {

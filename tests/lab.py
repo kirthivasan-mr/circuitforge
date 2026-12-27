@@ -9,6 +9,9 @@ import stat
 import sys
 import tempfile
 
+# Tests never ask GitHub for a newer release.
+os.environ.setdefault("CIRCUITFORGE_UPDATES", "off")
+
 _made = []
 _make = tempfile.mkdtemp
 _hook = sys.excepthook

@@ -21,7 +21,7 @@ CircuitForge is in active development. Passing the checks does not prove that a 
 
 You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or a later 10.0 version](https://www.kicad.org/download/) with its standard libraries.
 
-1. Download `CircuitForge-Setup-0.4.9.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
+1. Download `CircuitForge-Setup-0.4.11.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
 2. Restart those agents.
 3. Open CircuitForge. The first time, a short introduction shows how it works and how agents connect. Then choose **New project** or **Open existing project**.
 
@@ -37,6 +37,15 @@ Click **Connect agents**, leave the ones you want ticked and click **Connect**. 
 Then ask your agent something like *"Build a USB-C powered LED circuit in CircuitForge and route it."* See the [agent guide](docs/PHASE2.md) for the tools.
 
 ## What is new
+
+**0.4.11**: a stronger autorouter, tidier schematics and a clearer 3D view.
+
+- The autorouter can move tracks that are in the way, also saved ones, unless they are locked in KiCad.
+- When tracks cut a ground pour into pieces, the agent gets a ready fix with the vias and short tracks that join them.
+- Agents draw new schematics in aligned, titled blocks with power symbols and net flags.
+- Parts, pads and text stand out in the 3D view, and a panel shows what is happening while it loads.
+- An agent hears about all wrong parts of a draft at once, with packages that fit. Review notes have their own tab beside real errors.
+- An **Update** button appears when a newer release is out.
 
 **0.4.9**: your work is always saved, and designs stay on the KiCad sheet.
 

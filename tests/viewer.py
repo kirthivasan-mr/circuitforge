@@ -47,8 +47,14 @@ try:
         }"""
         started = time.monotonic()
         page.locator("#three").click()
-        expect(page.locator("#viewStatus")).to_contain_text("Preparing", timeout=30000)
-        page.wait_for_timeout(500)
+        # Something moves while KiCad works: the step, a bar and a clock.
+        loading = page.locator("#viewLoad")
+        expect(loading).to_be_visible(timeout=30000)
+        expect(loading.locator("li.now")).to_contain_text("KiCad builds")
+        clock = page.locator("#viewTime").inner_text()
+        page.wait_for_timeout(1500)
+        assert page.locator("#viewTime").inner_text() != clock, clock
+        page.screenshot(path=root / "loading.png")
         ok, ms = page.evaluate(ping, key)
         assert page.locator("#viewFit").is_disabled(), "export finished before the check"
         assert ok and ms < 400, (ok, ms)
@@ -56,6 +62,7 @@ try:
             expect(page.locator("#viewFit")).to_be_enabled(timeout=145000)
         finally:
             print(page.locator("#viewStatus").inner_text(), errors, flush=True)
+        expect(loading).to_be_hidden()
         expect(page.locator("#traceSettings")).to_be_hidden()
         assert paths.count("board.glb") == 1 and "three.module.js" in paths
         canvas = page.locator("#space canvas")

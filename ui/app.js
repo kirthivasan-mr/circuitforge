@@ -27,6 +27,7 @@ const icons = {
   folder: 'M2 19V5h7l2 3h11v11z M2 11h20',
   shield: 'M12 2l9 4v6q-1 6-9 10-8-4-9-10V6z M8 12l3 3 5-6',
   export: 'M5 10H3v11h18V10h-2 M12 15V2m-5 5 5-5 5 5',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 20h16',
   cursor: 'M4 3l16 10-8 1-4 7z',
   hand: 'M7 12V5a1.5 1.5 0 013 0v6-8a1.5 1.5 0 013 0v7-4a1.5 1.5 0 013 0v8q0 6-6 6h-2q-3 0-5-3l-4-6q0-3 3-1l2 2z',
   undo: 'M9 5L3 11l6 6 M3 11h12q6 0 6 8',
@@ -124,6 +125,8 @@ function events() {
     return d;
   };
   if (tab === 'activity') historyLog.forEach((r) => row(...r));
+  if (tab === 'agentErrors') for (const { names, reasons } of agentStops) for (const r of reasons) row(names, r, 'bad');
+  if (tab === 'agentNotes') for (const n of agentNotes) row('Note', n);
   if (tab === 'changes') {
     if (!pendingCount()) row('Draft', 'No pending edits');
     listChanges(row);
@@ -279,10 +282,10 @@ const issueText = (i) =>
   (i.message || i.error || 'The board is more than twice as large as its parts need. Resize the outline if that is not intended.');
 function switchTab(t) {
   tab = t;
-  for (const k of ['issues', 'activity', 'changes', 'erc']) $(k).classList.toggle('active', k === t);
+  for (const k of ['issues', 'activity', 'changes', 'erc', 'agentErrors', 'agentNotes']) $(k).classList.toggle('active', k === t);
   events();
 }
-for (const k of ['activity', 'changes']) $(k).onclick = () => switchTab(k);
+for (const k of ['activity', 'changes', 'agentErrors', 'agentNotes']) $(k).onclick = () => switchTab(k);
 // Opening the tab runs the checks when there is no current result.
 $('issues').onclick = () => {
   switchTab('issues');
@@ -293,8 +296,35 @@ function active(p) {
   return !following && !preview?.copper && p && !p.has_outline && !p.grouped && !p.locked && ['F.Cu', 'B.Cu'].includes(p.layer) && p.id;
 }
 let viewerSession = null;
+// What the 3D view is doing, with a clock, so that a long export never looks frozen.
+let viewClock = 0;
+let viewSeconds = 0; // How long KiCad took for the last board it had not seen before.
+function viewLoading(step) {
+  const box = $('viewLoad');
+  if (!step) {
+    clearInterval(viewClock);
+    viewClock = 0;
+    box.hidden = true;
+    return;
+  }
+  const items = [...box.querySelectorAll('li')];
+  const now = items.findIndex((li) => li.dataset.step === step);
+  items.forEach((li, i) => { li.className = i < now ? 'done' : i === now ? 'now' : ''; });
+  $('viewStep').textContent = 'Opening the 3D view';
+  box.hidden = false;
+  if (viewClock) return;
+  const begin = Date.now();
+  const tick = () => {
+    const s = Math.round((Date.now() - begin) / 1000);
+    $('viewTime').textContent = s + ' s' + (s > 90 ? ' · KiCad is still working' :
+      viewSeconds ? ' · the last new board took ' + viewSeconds + ' s' : ' · a large board can take a minute');
+  };
+  tick();
+  viewClock = setInterval(tick, 500);
+}
 function close3d() {
   if (!viewerSession) return;
+  viewLoading(null);
   viewerSession.abort();
   viewerSession = null;
   $('viewer').hidden = true;
@@ -324,13 +354,14 @@ $('three').onclick = async () => {
   controls();
   $('viewFit').disabled = true;
   status.title = '';
-  status.textContent = 'Loading 3D viewer…';
+  status.textContent = 'Opening the 3D view…';
+  viewLoading('export');
   try {
     const { showBoard } = await import('/viewer.js').catch(() => {
       throw Error('The 3D viewer failed to load. Restart CircuitForge.');
     });
     session.signal.throwIfAborted();
-    status.textContent = 'Preparing the saved PCB. The first time can take a minute on large boards…';
+    const asked = Date.now();
     let res;
     // An agent may add files at any moment, so follow the folder a few times.
     for (let tries = 0; ; tries++) {
@@ -345,17 +376,23 @@ $('three').onclick = async () => {
       session.signal.throwIfAborted();
     }
     const [count, names] = (res.headers.get('X-Missing-Models') || '0;').split(';');
+    const took = Math.round((Date.now() - asked) / 1000);
+    // A board seen before comes from the cache at once and says nothing about the next one.
+    if (took > 2) viewSeconds = took;
     let ready = '';
     await showBoard(await res.arrayBuffer(), $('space'), $('viewFit'), session.signal, {
       top: $('viewTop'), bottom: $('viewBottom'), parts: $('viewParts'), inside: $('viewInside'),
       status: (msg) => { status.textContent = msg ?? ready; },
+      step: viewLoading,
     });
     session.signal.throwIfAborted();
+    viewLoading(null);
     ready = status.textContent = model.board + ' · Saved PCB' + (pendingCount() ? ' · Draft omitted' : '') +
       (+count ? ` · ${count} part${count === '1' ? '' : 's'} without a 3D model` : '');
     status.title = +count ? 'No 3D model found: ' + names.split(',').join(', ') : '';
   } catch (e) {
     if (session.signal.aborted) return;
+    viewLoading(null);
     status.textContent = 'No 3D view';
     $('viewWhy').textContent = FILES_CHANGED.test(e.message)
       ? 'The project files keep changing, so the board could not be read. Try again when the agent or KiCad is done.'
@@ -1614,11 +1651,22 @@ async function stopFollow() {
   inspect();
   log('Agent stopped. You can edit again.');
 }
+// An agent asked for a new project while this window has none open.
+async function openRequested() {
+  if (busy) return;
+  const { path } = await api('requested');
+  if (!path || model) return;
+  if (!$('welcome').hidden) closeWelcome();
+  // Reading the project waits for the end of this poll.
+  setTimeout(() => openBoard('path', path));
+}
 (async function agentLoop() {
   polling = true;
   try {
-    await agentTick();
-    await diskTick();
+    if (model) {
+      await agentTick();
+      await diskTick();
+    } else await openRequested();
   } catch { /* Retry on the next poll. */ }
   finally { polling = false; }
   setTimeout(agentLoop, following ? 150 : 500);
@@ -1685,7 +1733,8 @@ $('fabRules').onclick = async () => {
 $('profileCancel').onclick = () => $('fabSetup').close();
 $('profileStage').onclick = () => {
   $('fabSetup').close();
-  stageBoard({fab_profile: $('profileName').value}, 'Checking fabrication profile…');
+  // Choosing a profile here is the user's yes to its layers.
+  stageBoard({fab_profile: $('profileName').value, accept: ['layers_added']}, 'Checking fabrication profile…');
 };
 function stageBoard(options, message) {
   const run = async () => {
@@ -1923,6 +1972,74 @@ function markAgents(agents) {
     : 'Let Claude, Codex, Cursor and other coding agents work on this project';
 }
 api('agents').then((r) => markAgents(r.agents), () => {});
+
+// The Update button shows only while our releases hold a newer version than this one.
+let release = {};
+let updating = false;
+async function lookForUpdate() {
+  if (updating) return;
+  try {
+    release = await api('update');
+  } catch {
+    return; // Offline or no answer: keep what is known.
+  }
+  $('updateApp').hidden = !release.version;
+  $('updateApp').title = release.version ? 'CircuitForge ' + release.version + ' is out' : '';
+}
+lookForUpdate();
+setInterval(lookForUpdate, 6 * 3600 * 1000);
+$('updateApp').onclick = () => {
+  $('updateTitle').textContent = 'CircuitForge ' + release.version + ' is out';
+  $('updateText').textContent =
+    'You have ' + release.current + '. ' +
+    (release.install
+      ? 'CircuitForge downloads the setup file, opens it and closes itself.'
+      : 'This copy cannot update itself. Get the new one from the release page.');
+  $('updateNotes').textContent = release.notes;
+  $('updateNotes').hidden = !release.notes;
+  $('updateStatus').textContent = '';
+  $('updateNow').textContent = release.install ? 'Update now' : 'Open release page';
+  $('updateDlg').showModal();
+};
+$('updateLater').onclick = () => $('updateDlg').close();
+// The window closes after the download, so the dialog stays until then.
+$('updateDlg').oncancel = (e) => updating && e.preventDefault();
+$('updateNow').onclick = async () => {
+  if (!release.install) {
+    window.open(release.page, '_blank', 'noopener');
+    $('updateDlg').close();
+    return;
+  }
+  if (busy || unsavedCount()) {
+    $('updateStatus').textContent = busy
+      ? 'Wait until the current check is done.'
+      : 'Save or discard your changes first.';
+    return;
+  }
+  const status = (text) => ($('updateStatus').textContent = text);
+  updating = true;
+  $('updateNow').disabled = $('updateLater').disabled = true;
+  status('Downloading…');
+  const timer = setInterval(async () => {
+    try {
+      const { bytes } = await api('update_progress');
+      if (updating && bytes) status('Downloading… ' + Math.min(100, Math.round((bytes / release.bytes) * 100)) + '%');
+    } catch {}
+  }, 700);
+  try {
+    await api('update_install');
+    clearInterval(timer);
+    updating = false;
+    status('Setup is open. CircuitForge closes now.');
+    setTimeout(() => $('winClose').click(), 1500);
+  } catch (e) {
+    status(e.message.replace(/\.?$/, '.'));
+  } finally {
+    clearInterval(timer);
+    updating = false;
+    $('updateNow').disabled = $('updateLater').disabled = false;
+  }
+};
 $('agentList').onchange = countAgents;
 // The agents dialog and the introduction share one panel. It moves to where it is needed.
 async function placeAgents(host) {
@@ -2070,8 +2187,9 @@ if (nativeWindow) {
 }
 $('winMin').onclick = () => windowCommand('minimize');
 $('winMax').onclick = toggleMaximize;
+const unsavedCount = () => pendingCount() || preview?.validation?.pcb_diff?.length || 0;
 $('winClose').onclick = () => {
-  const n = pendingCount() || preview?.validation?.pcb_diff?.length || 0;
+  const n = unsavedCount();
   if (n && !confirm(`Close CircuitForge? ${n} draft change${n === 1 ? '' : 's'} not saved will be lost.`)) return;
   windowCommand('close').then((r) => { if (!r.ok) window.close(); }).catch(() => window.close());
 };

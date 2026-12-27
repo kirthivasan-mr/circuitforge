@@ -35,7 +35,8 @@ const aligned = (list = []) => ({
   v: list.includes('top') ? 1 : list.includes('bottom') ? -1 : 0,
 });
 function noteText(n) {
-  const color = n.kind === 'text' ? '#a9b9cf' : '#9cd6fa',
+  // Titles of blocks are larger than other text.
+  const color = n.kind !== 'text' ? '#9cd6fa' : n.size > 1.9 ? '#7fa8ff' : '#a9b9cf',
     size = n.size > 0 ? n.size : 1.27,
     angle = norm(n.angle || 0);
   if (n.kind === 'sheet') return [textItem(n.text, [n.xy[0], n.xy[1] - 0.6], { h: 1, v: -1, size: 1.65, color: '#adcfff' })];

@@ -222,7 +222,11 @@ pub(super) fn geometry<const EXPORT: bool>(
     let mut pours = Vec::new();
     for z in b.all("zone") {
         if !EXPORT && z.all("keepout").next().is_none() {
-            let net = z.field("net_name");
+            // KiCad 10 names the net of a pour in `net`, older releases in `net_name`.
+            let net = match z.field("net_name") {
+                "" if b.named_nets() => z.field("net"),
+                name => name,
+            };
             ensure!(!net.is_empty(), "copper pour without a net");
             for layer in layers(z, count)? {
                 pours.push(Pour {

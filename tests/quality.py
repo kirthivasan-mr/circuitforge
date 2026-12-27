@@ -85,9 +85,13 @@ try:
         draft = (
             tool("cf_draft", **args, routes=track, fab_profile=profile)
             if count == 2
-            else tool("cf_draft", revision=rev, fab_profile=profile)
+            else tool("cf_draft", revision=rev, fab_profile=profile, accept=["layers_added"])
         )
         assert "validation" in draft, draft
+        if count == 4:
+            # More layers cost money, so without the user's yes they are blocked.
+            held = tool("cf_draft", revision=rev, fab_profile=profile)
+            assert held["validation"]["can_save"] is False and "layers_added" in held["next_step"], held
         v = draft["validation"]
         assert v["allowed"] and v["unrouted"] == 0, v
         assert not any(c["key"] == "missing_courtyard" for c in v["ignored_checks"])
