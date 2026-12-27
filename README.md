@@ -1,6 +1,6 @@
 # CircuitForge
 
-**A PCB and schematic editor where you and your AI coding agents work on the same KiCad project.** Every change is checked with KiCad's own design rules before it is saved, and can be undone.
+**A PCB and schematic editor where you and your AI coding agents work on the same KiCad project.** Every change is checked with KiCad's own design rules, and every save can be undone.
 
 Rust engine · native Windows app · KiCad 10 files · works with Claude, Codex, Cursor, Copilot, Antigravity, Gemini and any other MCP agent
 
@@ -8,12 +8,19 @@ Rust engine · native Windows app · KiCad 10 files · works with Claude, Codex,
 
 ## What it does
 
-- **Edit schematics and boards.** Place, move and rotate parts on both sides. Tracks follow the parts. Draw tracks and vias, and edit saved ones.
-- **Work with AI agents.** Agents read the open project, propose changes and see why a change was refused. You can watch them work live.
-- **Route automatically.** A built-in Rust router with net classes, two or four layers and copper pours.
-- **Review after routing.** Agents look at the board, zoom in, estimate track current and heat, fix weak spots and check again, up to three times.
-- **Check before saving.** KiCad's DRC and ERC run on a copy first. New errors block the save. Nothing is overwritten by an unchecked change.
-- **View in 3D** and export a manufacturing ZIP with Gerbers, drill files and BOM.
+- **Edit schematics and boards.** Place, move, rotate and copy parts, one or several at once. Tracks follow the parts. Draw tracks and vias, and edit saved ones.
+- **Work with AI agents.** Ask for a board, and the agent draws the schematic, places the parts and routes them in the project you have open. You see each step live, and you can undo its work.
+- **Get readable schematics.** Agents draw each function as its own titled block, with power symbols and net flags, inside the KiCad sheet.
+- **Follow the datasheet.** The agent records pins, supply range and required parts of each chip with their source. CircuitForge compares the schematic with them.
+- **Route automatically.** A built-in Rust router for 2, 4, 6 or 8 copper layers with net classes, ground pours and power planes. It moves tracks that are in the way.
+- **Review the finished board.** Track current, heat, spacing by voltage and hole sizes are checked with rules from IPC-2221. Many findings come with a ready fix, such as vias that join a cut ground pour.
+- **Check with KiCad.** KiCad's DRC and ERC run on a copy before each save. You can save unfinished work: errors and open connections are listed, and only the manufacturing files need a clean board.
+- **View in 3D** with colours like KiCad's viewer.
+- **Export for manufacturing.** A ZIP with Gerbers, drill files, parts list and positions. PDF, STEP, IPC-2581 and ODB++ are optional.
+- **Bring your own parts.** Use the KiCad libraries, or import symbols, footprints and 3D models you downloaded.
+- **Start quickly.** Four example boards and a tutorial lead to a first board.
+
+![3D view of the Tiny Tapeout demo board](docs/viewer-3d.png)
 
 CircuitForge is in active development. Passing the checks does not prove that a design works or can be made. Review it before you order boards.
 
@@ -26,6 +33,8 @@ You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or a later 10.0 version](http
 3. Open CircuitForge. The first time, a short introduction shows how it works and how agents connect. Then choose **New project** or **Open existing project**.
 
 `CircuitForge-Windows.zip` is the portable version. Extract it and run `CircuitForge.exe`.
+
+From 0.4.11 on, an **Update** button shows when a newer release is out. It downloads the setup file, checks it and opens it.
 
 ## Connect your agents
 
@@ -96,6 +105,8 @@ Then ask your agent something like *"Build a USB-C powered LED circuit in Circui
 - **Schematic.** New parts go on the root sheet or on a sheet used once directly below it. Deeper and repeated sheets have limited editing.
 - **Current and heat** figures are estimates from the loads you or the agent state. There is no thermal or SPICE simulation.
 - **Platforms.** CircuitForge is made for Windows. Linux is planned next. The command line and MCP server of an earlier version have run there.
+- **Cut pours.** The ready fix joins the pieces where a via or a short track fits. Other places are named, and you or the agent have to make room there.
+- **Updates.** The **Update** button needs a copy installed with the setup. The portable version opens the release page.
 - **Signing.** The setup is not digitally signed, so Windows may show a warning.
 
 ## Build from source
