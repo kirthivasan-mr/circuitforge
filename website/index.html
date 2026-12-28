@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CircuitForge: design circuit boards with your AI agent</title>
+  <meta name="description" content="A free schematic and PCB editor for Windows where you and your AI coding agent work on the same KiCad project. Every change is checked with KiCad’s own rules.">
+  <meta property="og:title" content="CircuitForge: design circuit boards with your AI agent">
+  <meta property="og:description" content="A free schematic and PCB editor for Windows where you and your AI coding agent work on the same KiCad project. Every change is checked with KiCad’s own rules.">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+    <a class="logo" href="index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M28 5H11L4 12v14h8V15h8l5-5H11M12 21h11"/><circle cx="26" cy="21" r="3"/></svg>CircuitForge</a>
+    <nav id="menu" popover aria-label="Main"><a href="how-it-works.html">How it works</a><a href="guide.html">Guide</a><a href="index.html#examples">Examples</a><a href="https://github.com/kirthivasan-mr/circuitforge">GitHub</a></nav>
+    <a class="btn a" href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">Download</a>
+    <button class="burger" type="button" popovertarget="menu" aria-label="Menu"></button>
+  </header>
+<main id="main">
+<div class="journey" id="journey" data-step="0">
+  <div class="view" aria-hidden="true"><canvas></canvas><div class="tags"><span>Parts</span><span>Print</span><span>Front copper</span><span>Base</span><span>Back copper</span></div><div class="rail"><i></i><i></i><i></i><i></i><i></i></div></div>
+  <section class="first">
+    <h1>You and your agent.<br>One circuit board.</h1>
+    <p>CircuitForge is a free schematic and PCB editor for Windows. Draw it yourself, or ask Claude, Codex or Cursor to. KiCad’s own rules check every save.</p>
+    <div class="acts"><a class="btn a" href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">Download for Windows</a><a class="btn" href="#film">Watch the demo</a></div>
+    <small>Version 0.4.11, open source, for KiCad 10</small>
+  </section>
+  <section class="step"><p class="ask">Make a small board that takes 5 V from USB-C and gives 3.3 V on a pin header, with a status light.</p><h2>It starts with a sentence.</h2><p>The agent looks up each part, reads its datasheet and draws the schematic.</p><p><b>By hand:</b> place parts from the library and click from pin to pin.</p></section>
+  <section class="step"><h2>Parts fall into place.</h2><p>Each symbol becomes a real part. Those that share connections sit together, and capacitors stay close to the pins they serve.</p><p><b>By hand:</b> click Create layout, then drag, turn or flip.</p></section>
+  <section class="step"><h2>Copper finds its way.</h2><p>The built-in router joins the pads on 2, 4, 6 or 8 copper layers, and moves tracks that are in the way.</p><p><b>By hand:</b> press X and click from pad to pad. Press V for a via.</p></section>
+  <section class="step"><h2>KiCad checks it all.</h2><p>A ground pour fills the empty space. Then distances, holes and connections are checked, and each finding shows its place on the board.</p><ul class="nums"><li><strong>0</strong>errors</li><li><strong>0</strong>open connections</li><li><strong>4</strong>warnings about the print</li></ul></section>
+  <section class="step"><h2>Ready to be made.</h2><p>One ZIP holds every layer and file a manufacturer asks for.</p><p>This is the USB-C 3.3 V supply that comes with CircuitForge. Review your own boards before you order: passing the checks doesn’t prove that a design works.</p></section>
+</div>
+
+<section class="band film" id="film">
+  <div class="head"><h2>See it happen.</h2><p>One request, from an empty sheet to a routed and checked ESP32-S3 data logger. The waiting is cut out.</p></div>
+  <figure class="shot frame">
+        <video src="media/demo.mp4" poster="media/demo.jpg" width="1920" height="1080" muted loop playsinline preload="auto" aria-label="CircuitForge while an agent designs a data logger board"></video>
+      </figure>
+</section>
+
+<section class="band" id="safe">
+  <h2 class="say"><span class="lit">Every change is tried on a copy. KiCad checks it. Then it’s saved, and you can always go back.</span></h2>
+  <ol class="flow">
+    <li><h3>Draft</h3><p>You or your agent change a copy of the project. You see it live in the window.</p></li>
+    <li><h3>Check</h3><p>KiCad runs its electrical and design rules on that copy and lists what it finds.</p></li>
+    <li><h3>Save</h3><p>Unfinished work is saved too. Open errors stay listed until you fix them.</p></li>
+    <li><h3>Undo</h3><p>Go back to an earlier state, also after your agent has saved.</p></li>
+  </ol>
+</section>
+
+<section class="band">
+  <div class="head"><h2>A whole studio in one window.</h2><p>Your files stay normal KiCad files. Open them in KiCad whenever you like.</p></div>
+  <div class="bento">
+    <div class="card w12"><div><figure class="shot">
+        <img src="media/workspace.png" width="1920" height="873" alt="The PCB editor with the data logger open, parts on the left and the inspector on the right." loading="lazy">
+      </figure><div class="txt"><h3>Edit schematics and boards</h3><p>Move, turn, flip and copy parts, one or many at once. Tracks follow the parts, and saved tracks and vias stay editable.</p></div></div></div>
+    <div class="card w8"><div><figure class="shot">
+        <div class="wipe"><img src="media/route-before.png" width="783" height="440" alt="The data logger with its parts placed and no tracks." loading="lazy"><img src="media/route-after.png" width="783" height="440" alt="The same board with its tracks routed." loading="lazy"><input type="range" min="0" max="100" value="50" aria-label="Compare the board before and after routing"></div>
+      </figure><div class="txt"><h3>Route in the app, offline</h3><p>The router is written in Rust and runs on your computer. It knows net classes, ground pours and power planes.</p></div></div></div>
+    <div class="card w4"><div><div class="layers" aria-hidden="true"><i style="--i:0"></i><i style="--i:1"></i><i style="--i:2"></i><i style="--i:3"></i><i style="--i:4"></i><i style="--i:5"></i><i style="--i:6"></i><i style="--i:7"></i></div><div class="txt"><h3>Up to 8 copper layers</h3><p>Start with two. Your agent has to ask before it adds more.</p></div></div></div>
+    <div class="card w5"><div><figure class="shot">
+        <img src="media/review.png" width="690" height="552" alt="A review picture with two capacitors ringed on the board." loading="lazy">
+      </figure><div class="txt"><h3>Review current and heat</h3><p>Track widths, vias, spacing by voltage and hole sizes are compared with IPC-2221 rules. Many findings come with a ready fix.</p></div></div></div>
+    <div class="card w7"><div><figure class="shot">
+        <canvas id="logger" tabindex="0" role="img" aria-label="The data logger in 3D. Turn it with the arrow keys."></canvas><span class="hint">Drag to turn</span>
+      </figure><div class="txt"><h3>Turn it around in 3D</h3><p>See the parts on the board, look through it to the inner copper, or view it from below. This is the data logger from the video. It hasn’t been built yet.</p></div></div></div>
+    <div class="card w7"><div><ul class="zip"><li>Gerbers<span>each copper, mask and print layer</span></li><li>Drill files<span>plated and unplated holes</span></li><li>BOM.csv<span>the parts to buy</span></li><li>Positions.csv<span>where each part goes</span></li><li>Review.json<span>the check results</span></li><li>PDF, STEP, IPC-2581, ODB++<span>optional</span></li></ul><div class="txt"><h3>Export for a manufacturer</h3><p>One ZIP, made only from a board without errors and open connections.</p></div></div></div>
+    <div class="card w5"><div><figure class="shot">
+        <img src="media/library.jpg" width="1600" height="1000" alt="Parts from the KiCad libraries on the data logger, rendered in 3D." loading="lazy">
+      </figure><div class="txt"><h3>Bring your own parts</h3><p>Use the KiCad libraries, or import symbols, footprints and 3D models you downloaded.</p></div></div></div>
+  </div>
+</section>
+
+<section class="band" id="agents">
+  <div class="head"><h2>Bring the agent you already use.</h2><p>Click Connect agents. CircuitForge finds the ones on your computer and sets them up. Any other agent that speaks MCP can be added by hand.</p></div>
+  <div class="names"><ul><li>Claude Desktop</li><li>Claude Code</li><li>Codex</li><li>Cursor</li><li>GitHub Copilot</li><li>Gemini CLI</li><li>Antigravity</li><li>Kiro</li><li class="again" aria-hidden="true">Claude Desktop</li><li class="again" aria-hidden="true">Claude Code</li><li class="again" aria-hidden="true">Codex</li><li class="again" aria-hidden="true">Cursor</li><li class="again" aria-hidden="true">GitHub Copilot</li><li class="again" aria-hidden="true">Gemini CLI</li><li class="again" aria-hidden="true">Antigravity</li><li class="again" aria-hidden="true">Kiro</li></ul><ul aria-hidden="true"><li>GitHub Copilot</li><li>Gemini CLI</li><li>Antigravity</li><li>Kiro</li><li>Claude Desktop</li><li>Claude Code</li><li>Codex</li><li>Cursor</li><li>GitHub Copilot</li><li>Gemini CLI</li><li>Antigravity</li><li>Kiro</li><li>Claude Desktop</li><li>Claude Code</li><li>Codex</li><li>Cursor</li></ul></div>
+  <div class="two">
+    <figure class="shot">
+        <img src="media/agent.png" width="1173" height="880" alt="An agent’s schematic in CircuitForge, with its steps in the activity list." loading="lazy">
+      </figure>
+    <div class="prompts" role="group" aria-label="Requests to try">
+      <button data-copy=""><span>Build a USB-C powered LED circuit in CircuitForge and route it.</span><em>Copy</em></button>
+      <button data-copy=""><span>Explain the board that is open in CircuitForge.</span><em>Copy</em></button>
+      <button data-copy=""><span>Review the board in CircuitForge for track current and heat, and fix what you find.</span><em>Copy</em></button>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="examples">
+  <div class="head"><h2>Pick one up.</h2><p>Four example boards come with CircuitForge, and each opens as your own copy. These models are built from their real files. KiCad finds no errors in them, but none has been built yet.</p></div>
+  <div class="tabs" role="group" aria-label="Example boards"></div>
+  <div class="viewer"><canvas id="viewer" tabindex="0" role="img" aria-label="Example board in 3D. Turn it with the arrow keys."></canvas><div class="info" aria-live="polite"><h3></h3><p></p></div><span class="hint">Drag to turn</span></div>
+</section>
+
+<section class="band">
+  <div class="head"><h2>Good to know.</h2></div>
+  <dl class="facts">
+    <div><dt>It’s in active development</dt><dd>Review every design yourself before you order boards. Current and heat figures are estimates, not a simulation.</dd></div>
+    <div><dt>KiCad 10 is required</dt><dd>Version 10.0.8 or a later 10.0 version, with its standard libraries. KiCad is free as well.</dd></div>
+    <div><dt>Windows only, for now</dt><dd>Linux is planned next.</dd></div>
+    <div><dt>You need your own agent</dt><dd>No AI model is included. The editor also works fully by hand, without an agent.</dd></div>
+  </dl>
+  <p style="margin-top:44px"><a href="guide.html#limits">See all known limits</a></p>
+</section>
+<section class="band get" id="download">
+  <h2>Make your first board.</h2>
+  <p class="lead">Free, for Windows 10 and 11. Install KiCad 10 first: CircuitForge uses its libraries and its checks.</p>
+  <div class="acts"><a class="btn a" href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">Download for Windows</a><a class="btn" href="guide.html">Read the guide</a></div>
+</section>
+</main>
+<footer>
+  <p>CircuitForge is free software under the GNU General Public License, version 3 or later. It comes without any warranty. It is not affiliated with the KiCad project.</p>
+  <nav aria-label="Footer"><a href="how-it-works.html">How it works</a><a href="guide.html">Guide</a><a href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">Download</a><a href="https://github.com/kirthivasan-mr/circuitforge">Source code</a><a href="https://github.com/kirthivasan-mr/circuitforge/issues">Report a problem</a></nav>
+</footer>
+<script src="boards.js"></script>
+<script src="vendor/three.js"></script>
+<script src="scene.js"></script>
+<script src="site.js"></script>
+</body>
+</html>

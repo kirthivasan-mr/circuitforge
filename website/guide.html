@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CircuitForge guide</title>
+  <meta name="description" content="Install CircuitForge, connect Claude, Codex, Cursor or another agent, and make your first circuit board in about five minutes.">
+  <meta property="og:title" content="CircuitForge guide">
+  <meta property="og:description" content="Install CircuitForge, connect Claude, Codex, Cursor or another agent, and make your first circuit board in about five minutes.">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+    <a class="logo" href="index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M28 5H11L4 12v14h8V15h8l5-5H11M12 21h11"/><circle cx="26" cy="21" r="3"/></svg>CircuitForge</a>
+    <nav id="menu" popover aria-label="Main"><a href="how-it-works.html">How it works</a><a href="guide.html" aria-current="page">Guide</a><a href="index.html#examples">Examples</a><a href="https://github.com/kirthivasan-mr/circuitforge">GitHub</a></nav>
+    <a class="btn a" href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">Download</a>
+    <button class="burger" type="button" popovertarget="menu" aria-label="Menu"></button>
+  </header>
+<div class="page"><canvas data-view="2" aria-hidden="true"></canvas><div class="intro"><h1>Get started with CircuitForge</h1><p>Install it, connect your agent and make a first board. The whole tutorial takes about five minutes.</p></div></div>
+<main id="main" class="band doc">
+<nav class="toc" aria-label="On this page"><a href="#install">Install</a><a href="#connect">Connect an agent</a><a href="#first">Your first board</a><a href="#ask">What to ask for</a><a href="#keys">Shortcuts</a><a href="#parts">Your own parts</a><a href="#limits">Known limits</a><a href="#questions">Questions</a></nav>
+<div>
+<section id="install"><h2>Install</h2>
+  <p>You need 64-bit Windows 10 or 11.</p>
+  <ol class="steps">
+    <li><b>Install KiCad 10</b><p>Get 10.0.8 or a later 10.0 version from <a href="https://www.kicad.org/download/">kicad.org</a>, with its standard libraries.</p></li>
+    <li><b>Run the CircuitForge setup</b><p>Download it from the <a href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">releases page</a>. It’s about 7 MB. The setup is not digitally signed yet, so Windows may show a warning.</p></li>
+    <li><b>Tick your agents</b><p>Setup lists the coding agents it finds. Restart them afterwards.</p></li>
+  </ol>
+  <p>Prefer no setup? <code>CircuitForge-Windows.zip</code> on the same page is a portable version. Extract it and run <code>CircuitForge.exe</code>.</p>
+</section>
+<section id="connect"><h2>Connect an agent</h2>
+  <p>Click <b>Connect agents</b> in CircuitForge, leave the ones you want ticked and click <b>Connect</b>. Then restart them.</p>
+  <figure class="shot">
+        <img class="small" src="media/connect.png" width="286" height="44" alt="The Connect agents button in the top bar of CircuitForge." loading="lazy">
+      </figure>
+  <p>For an agent that isn’t listed, open <b>Use an agent that is not listed</b> and copy the settings shown there. They look like this, with the path to your own copy:</p>
+  <pre tabindex="0"><code>{
+  "mcpServers": {
+    "circuitforge": {
+      "command": "C:\\path\\to\\CircuitForge.exe",
+      "args": ["mcp"]
+    }
+  }
+}</code></pre>
+  <p>Only the CircuitForge entry in an agent’s settings is changed, and the earlier file is kept as a backup.</p>
+</section>
+<section id="first"><h2>Your first board, by hand</h2>
+  <p>A battery, a resistor and an LED. The app can lead you through the same steps: press <kbd>Ctrl Shift P</kbd> and choose <b>Start the 5-minute tutorial</b>.</p>
+  <figure class="shot">
+        <img src="media/tutorial.jpg" width="1440" height="810" alt="The Button LED example in 3D: a coin cell, a button, a resistor and an LED." loading="lazy">
+      </figure>
+  <ol class="steps">
+    <li><b>Start a new project</b><p>Choose Open project, then New project, and give it a name.</p></li>
+    <li><b>Place three parts</b><p>In the schematic, open the Library. Place a battery, a resistor and an LED, with some room between them.</p></li>
+    <li><b>Set the resistor to 330 ohm</b><p>Click it, type 330 as its value in the Inspector and click Set. It limits the current through the LED.</p></li>
+    <li><b>Wire the circuit</b><p>Click Wire, then a pin, then the pin to join it to. Battery + goes to the resistor, the resistor to LED pin 2, and LED pin 1 back to battery −.</p></li>
+    <li><b>Save the schematic</b><p>KiCad checks the circuit and lists any errors.</p></li>
+    <li><b>Create the board</b><p>Show the PCB and click Create layout. Each symbol becomes a real part.</p></li>
+    <li><b>Route the tracks</b><p>Thin lines show which pads belong together. Click Route, then one pad, then the other.</p></li>
+    <li><b>Check and save the board</b><p>If something is wrong, the message says what and where.</p></li>
+    <li><b>Look at it in 3D</b><p>Drag to turn the board.</p></li>
+  </ol>
+</section>
+<section id="ask"><h2>What to ask your agent</h2>
+  <p>Say what goes in, what comes out and how big the board may be. The more you state, the less it has to ask.</p>
+  <div class="prompts" style="margin:0">
+    <button data-copy=""><span>Build a USB-C powered LED circuit in CircuitForge and route it.</span><em>Copy</em></button>
+    <button data-copy=""><span>In CircuitForge, make a round 40 mm board with an I2C temperature sensor and a 4-pin header. Supply is 3.3 V.</span><em>Copy</em></button>
+    <button data-copy=""><span>Explain the board that is open in CircuitForge.</span><em>Copy</em></button>
+    <button data-copy=""><span>Review the board in CircuitForge for track current and heat, and fix what you find.</span><em>Copy</em></button>
+  </div>
+</section>
+<section id="keys"><h2>Shortcuts</h2>
+  <div class="scroll"><table class="stack"><thead><tr><th>Keys</th><th>What they do</th></tr></thead><tbody><tr><td><kbd>Ctrl Shift P</kbd></td><td>Find any command</td></tr><tr><td><kbd>Ctrl N</kbd></td><td>New project</td></tr><tr><td><kbd>Ctrl O</kbd></td><td>Open project</td></tr><tr><td><kbd>Ctrl S</kbd></td><td>Check and save</td></tr><tr><td><kbd>Ctrl Z</kbd></td><td>Undo</td></tr><tr><td><kbd>Ctrl Y</kbd></td><td>Redo</td></tr><tr><td><kbd>Ctrl A</kbd></td><td>Select all parts</td></tr><tr><td><kbd>A</kbd></td><td>Open the part library</td></tr><tr><td><kbd>X</kbd></td><td>Draw tracks or wires</td></tr><tr><td><kbd>V</kbd></td><td>Place a via while you draw a track</td></tr><tr><td><kbd>R</kbd></td><td>Turn the selected part</td></tr><tr><td><kbd>F</kbd></td><td>Fit the board to the window</td></tr><tr><td><kbd>Shift Alt R</kbd></td><td>Show the project folder</td></tr></tbody></table></div>
+</section>
+<section id="parts"><h2>Use your own parts</h2>
+  <p>CircuitForge reads the KiCad libraries on your computer. For a part they don’t have, click <b>Import part</b> and choose the symbol, footprint and 3D model you downloaded. They’re stored in your project, and your agent can use them too.</p>
+  <p>Always compare a downloaded footprint with the drawing in the datasheet.</p>
+</section>
+<section id="limits"><h2>Known limits</h2>
+  <ul class="plain">
+    <li><b>Files.</b> Boards must be in KiCad 9 or 10 format to be edited. Older ones can be viewed, and the app can upgrade a copy.</li>
+    <li><b>Autorouter.</b> Up to 2,048 pads. No blind or buried vias and no curved tracks. Very large boards are refused.</li>
+    <li><b>Automatic placement.</b> Up to 200 parts.</li>
+    <li><b>Flipping.</b> Tracks don’t follow a part that you flip to the other side.</li>
+    <li><b>Schematic.</b> Deeply nested and repeated sheets have limited editing.</li>
+    <li><b>Current and heat.</b> Estimates from the loads you state. There is no thermal or SPICE simulation.</li>
+    <li><b>Platforms.</b> Windows only. Linux is planned next.</li>
+  </ul>
+  <p>The <a href="https://github.com/kirthivasan-mr/circuitforge#known-limits">full list</a> is in the readme.</p>
+</section>
+<section id="questions"><h2>Questions</h2>
+  <div>
+  <details><summary>Is it free?</summary><p>Yes. CircuitForge is open source under the GNU General Public License. Your agent may need its own plan with its provider.</p></details>
+  <details><summary>Do I need an agent?</summary><p>No. You can draw, place, route by hand, check and export without one. The autorouter is started through an agent, because the editor has no button for it.</p></details>
+  <details><summary>Can I still use KiCad on the project?</summary><p>Yes. The files are normal KiCad files. When they change on disk, CircuitForge reloads them and keeps your unsaved edits.</p></details>
+  <details><summary>Can an agent break my design?</summary><p>It can make mistakes, as anyone can. Its work is checked before it’s saved, you see each step, and you can undo it.</p></details>
+  <details><summary>Can I order a board as soon as the checks pass?</summary><p>Review it first. The checks find rule violations. They don’t prove that the circuit does what you want or that every part fits.</p></details>
+  <details><summary>How do updates work?</summary><p>An Update button appears when a newer release is out. It downloads the setup, compares it with the published checksum and opens it. The portable version opens the releases page.</p></details>
+  </div>
+</section>
+</div></main>
+<section class="band get" id="download">
+  <h2>Make your first board.</h2>
+  <p class="lead">Free, for Windows 10 and 11. Install KiCad 10 first: CircuitForge uses its libraries and its checks.</p>
+  <div class="acts"><a class="btn a" href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">Download for Windows</a><a class="btn" href="guide.html">Read the guide</a></div>
+</section>
+<footer>
+  <p>CircuitForge is free software under the GNU General Public License, version 3 or later. It comes without any warranty. It is not affiliated with the KiCad project.</p>
+  <nav aria-label="Footer"><a href="how-it-works.html">How it works</a><a href="guide.html">Guide</a><a href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">Download</a><a href="https://github.com/kirthivasan-mr/circuitforge">Source code</a><a href="https://github.com/kirthivasan-mr/circuitforge/issues">Report a problem</a></nav>
+</footer>
+<script src="boards.js"></script>
+<script src="vendor/three.js"></script>
+<script src="scene.js"></script>
+<script src="site.js"></script>
+</body>
+</html>

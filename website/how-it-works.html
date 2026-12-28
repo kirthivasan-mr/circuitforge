@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How CircuitForge works</title>
+  <meta name="description" content="How CircuitForge drafts, checks and saves every change, how AI agents design boards with it, and how its autorouter and final review work.">
+  <meta property="og:title" content="How CircuitForge works">
+  <meta property="og:description" content="How CircuitForge drafts, checks and saves every change, how AI agents design boards with it, and how its autorouter and final review work.">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+    <a class="logo" href="index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M28 5H11L4 12v14h8V15h8l5-5H11M12 21h11"/><circle cx="26" cy="21" r="3"/></svg>CircuitForge</a>
+    <nav id="menu" popover aria-label="Main"><a href="how-it-works.html" aria-current="page">How it works</a><a href="guide.html">Guide</a><a href="index.html#examples">Examples</a><a href="https://github.com/kirthivasan-mr/circuitforge">GitHub</a></nav>
+    <a class="btn a" href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">Download</a>
+    <button class="burger" type="button" popovertarget="menu" aria-label="Menu"></button>
+  </header>
+<div class="page"><canvas data-view="1" aria-hidden="true"></canvas><div class="intro"><h1>How CircuitForge works</h1><p>What happens between your request and a board you can order, and which part of the work is done where.</p></div></div>
+<main id="main" class="band doc">
+<nav class="toc" aria-label="On this page"><a href="#pieces">The pieces</a><a href="#change">A change</a><a href="#agent">How an agent works</a><a href="#router">The autorouter</a><a href="#review">The final review</a><a href="#export">Manufacturing files</a><a href="#private">What stays local</a></nav>
+<div>
+<section id="pieces"><h2>Three programs, one project</h2>
+  <p class="lead">CircuitForge sits in the middle. Your agent asks it for changes, and it asks KiCad to check them. The project is a normal folder with KiCad files.</p>
+  <div class="who"><div><b>You and your agent</b>You use the window. The agent uses MCP, a common way to connect AI tools to programs.</div><div><b>CircuitForge</b>The editor, the router, the review and the undo history. Written in Rust, running on your computer.</div><div><b>KiCad 10</b>The part libraries, the ground pours, and the electrical and design rule checks.</div></div>
+  <p>The agent and the window always work on the project that is open. When the agent makes a draft, you see it on the canvas right away, and a strip shows which step it’s working on.</p>
+</section>
+<section id="change"><h2>What happens to a change</h2>
+  <ol class="steps">
+    <li><b>It starts from a known version</b><p>Each request names the version of the project it was made for. If the files have changed since, the request is refused and the agent has to look again.</p></li>
+    <li><b>It’s made on a copy</b><p>The draft lives in a separate folder. Your own files are not touched.</p></li>
+    <li><b>KiCad checks the copy</b><p>ERC checks the schematic. DRC checks the board: distances, holes, open connections and differences from the schematic.</p></li>
+    <li><b>You get a clear list</b><p>Errors, open connections and advice are listed separately. Click a finding to see its place on the board.</p></li>
+    <li><b>It’s saved in one step</b><p>Work with errors is saved as well, so nothing gets lost. Only the manufacturing files need a clean board.</p></li>
+    <li><b>You can go back</b><p>The state before the change is kept beside the project. You and the agent can both undo.</p></li>
+  </ol>
+</section>
+<section id="agent"><h2>How an agent designs a board</h2>
+  <p class="lead">CircuitForge gives the agent a working method, not only a set of commands.</p>
+  <figure class="shot">
+        <div class="four"><img src="media/draw-1.png" width="1248" height="713" alt="The USB-C input is drawn first." loading="lazy"><img src="media/draw-2.png" width="1248" height="713" alt="The charger and power path are added." loading="lazy"><img src="media/draw-3.png" width="1248" height="713" alt="The sensors, clock and ESP32 module follow." loading="lazy"><img src="media/draw-4.png" width="1248" height="713" alt="The finished schematic with every block." loading="lazy"></div>
+      </figure>
+  <ol class="steps">
+    <li><b>Understand the task</b><p>Inputs, outputs, voltages, currents and board size. The agent asks you when something important is missing.</p></li>
+    <li><b>Choose the parts</b><p>It searches the KiCad libraries on your computer and the parts you imported.</p></li>
+    <li><b>Read the datasheets</b><p>It records pins, supply range and required parts for each chip, with the source. CircuitForge compares the schematic with them.</p></li>
+    <li><b>Draw the schematic</b><p>Each function becomes a titled block with power symbols, inside the sheet.</p></li>
+    <li><b>Place the parts</b><p>No part or text may lie on another. Connectors go to the board edge.</p></li>
+    <li><b>Route the board</b><p>It starts with two copper layers. More layers need your yes.</p></li>
+    <li><b>Review and fix</b><p>It looks at pictures of the board, works through the list of findings and stops after three rounds of changes.</p></li>
+  </ol>
+  <h3>The tools an agent gets</h3>
+  <div class="scroll"><table class="stack"><thead><tr><th>Tool</th><th>What it does</th></tr></thead><tbody><tr><td><code>cf_open</code></td><td>Opens a project or starts a new one</td></tr><tr><td><code>cf_inspect</code></td><td>Reads parts, nets, rules, libraries, pictures and the final review</td></tr><tr><td><code>cf_draft</code></td><td>Drafts schematic changes, placement, tracks, vias, pours and autorouting</td></tr><tr><td><code>cf_layout</code></td><td>Turns a schematic into a placed board</td></tr><tr><td><code>cf_preview</code></td><td>Tries out one move of a part</td></tr><tr><td><code>cf_validate</code></td><td>Confirms that a draft is unchanged and still current</td></tr><tr><td><code>cf_transaction</code></td><td>Saves, cancels or undoes a draft</td></tr><tr><td><code>cf_manufacture</code></td><td>Makes the files for a manufacturer</td></tr></tbody></table></div>
+</section>
+<section id="router"><h2>How the autorouter finds its way</h2>
+  <p class="lead">Every pad-to-pad connection is a search for the cheapest path. Length costs, turns cost, and changing layers costs most.</p>
+  <div class="demo">
+    <p>Drag the pads. Click an empty place to put down an obstacle on the front, or click one to remove it. Bright blue is the front, dark blue is the back.</p>
+    <svg id="maze" viewBox="0 0 44 22" role="group" aria-label="Router demonstration with three pairs of pads"></svg>
+    <div class="row"><label for="viaCost">A via costs as much as <input id="viaCost" type="range" min="1" max="20" step=".5" value="7.5"> <output id="viaOut" for="viaCost"></output></label><output id="routed" aria-live="polite"></output><button id="again" type="button">Start again</button></div>
+    <p>This is a small model that runs on this page. The router in the app follows the same idea with many more rules.</p>
+  </div>
+  <p>In the app, a via costs as much as a 7.5 mm detour. If a connection can’t be reached, its tracks are taken up and tried again in another order, and existing tracks may be pushed aside. Once all pads are connected, more passes look for a way with fewer vias.</p>
+  <ul class="plain"><li>2, 4, 6 or 8 copper layers on a 0.05 mm grid</li><li>Track width, spacing and via size from the net classes in your project</li><li>Ground pours and power planes, with vias that join pieces cut apart by tracks</li><li>Any board outline, including round boards and cutouts</li><li>Pads it can’t reach are reported, never hidden</li></ul>
+</section>
+<section id="review"><h2>What the final review looks at</h2>
+  <p class="lead">Rule checks don’t know how much current flows. The review does, once you or the agent state the loads.</p>
+  <div class="demo">
+    <div class="trk"><div id="trk"></div></div>
+    <div class="row"><label for="amps">Current <input id="amps" type="range" min=".1" max="5" step=".1" value="1.5"> <output id="ampsOut" for="amps"></output></label><output id="widthOut" aria-live="polite"></output></div>
+    <p>Track width from the IPC-2221 formula for an outer layer with 0.035 mm copper that may warm up by 10 °C.</p>
+  </div>
+  <ul class="plain"><li><b>Tracks</b> that are too thin for their current</li><li><b>Vias</b> that are too few for the current that changes layers</li><li><b>Heat</b>: parts with too little copper around them to stay cool</li><li><b>Spacing</b> that is too small for the voltage between two nets</li><li><b>Holes</b> with too little copper around them</li></ul>
+  <p>Many findings come with a ready fix that the agent can apply. Loads nobody has stated are listed as unknown and never guessed.</p>
+</section>
+<section id="export"><h2>From a clean board to files</h2>
+  <p class="lead">The Manufacturing ZIP is made only from a saved board without errors and without open connections.</p>
+  <p>All checks run once more first. Findings that need judgement, such as printed text that overlaps or a capacitor far from its chip, are shown to you, and you decide. The ZIP holds the Gerbers, drill files, parts list, positions and the check results. PDF, STEP, IPC-2581 and ODB++ can be added.</p>
+  <figure class="shot">
+        <img src="media/export.png" width="1613" height="907" alt="A finished board with the Manufacturing ZIP button and the saved ZIP in the activity list." loading="lazy">
+      </figure>
+</section>
+<section id="private"><h2>What stays on your computer</h2>
+  <ul class="plain"><li>The editor, the router and the checks run locally and work offline.</li><li>CircuitForge asks GitHub for a newer version at the start and every six hours. It sends nothing about you or your project, and you can turn it off.</li><li>Your agent is a separate program. What it reads from the project is handled under the terms of its provider.</li><li>The AI chat inside CircuitForge only contacts a model if you set one up.</li></ul>
+</section>
+</div></main>
+<section class="band get" id="download">
+  <h2>Make your first board.</h2>
+  <p class="lead">Free, for Windows 10 and 11. Install KiCad 10 first: CircuitForge uses its libraries and its checks.</p>
+  <div class="acts"><a class="btn a" href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">Download for Windows</a><a class="btn" href="guide.html">Read the guide</a></div>
+</section>
+<footer>
+  <p>CircuitForge is free software under the GNU General Public License, version 3 or later. It comes without any warranty. It is not affiliated with the KiCad project.</p>
+  <nav aria-label="Footer"><a href="how-it-works.html">How it works</a><a href="guide.html">Guide</a><a href="https://github.com/kirthivasan-mr/circuitforge/releases/latest">Download</a><a href="https://github.com/kirthivasan-mr/circuitforge">Source code</a><a href="https://github.com/kirthivasan-mr/circuitforge/issues">Report a problem</a></nav>
+</footer>
+<script src="boards.js"></script>
+<script src="vendor/three.js"></script>
+<script src="scene.js"></script>
+<script src="site.js"></script>
+</body>
+</html>
