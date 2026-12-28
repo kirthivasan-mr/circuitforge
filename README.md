@@ -1,6 +1,6 @@
 # CircuitForge
 
-**A PCB and schematic editor where you and your AI coding agents work on the same KiCad project.** Every change is checked with KiCad's own design rules, and every save can be undone.
+**A PCB and schematic editor where your AI agent does the hard part.** Tell it what board you need, and it picks the parts, draws the schematic, places everything and routes the tracks in your KiCad project. You watch it live and can change anything. Every change is checked with KiCad's own design rules, and every save can be undone.
 
 Rust engine · native Windows app · KiCad 10 files · works with Claude, Codex, Cursor, Copilot, Antigravity, Gemini and any other MCP agent
 
