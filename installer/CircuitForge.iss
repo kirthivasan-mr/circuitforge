@@ -23,6 +23,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher=CircuitForge contributors
+VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -96,6 +97,8 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\WORKSPACE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\TUTORIAL.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\PHASE2.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\PRIVACY.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\CODE-SIGNING.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 ; Samples only: never test stores, locks, editor state or exported copies.
 Source: "..\samples\Blank\*"; DestDir: "{app}\samples\Blank"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
 Source: "..\samples\Examples\*"; DestDir: "{app}\samples\Examples"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion

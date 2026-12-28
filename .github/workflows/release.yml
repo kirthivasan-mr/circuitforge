@@ -1,0 +1,153 @@
+# Builds the release files on GitHub and puts them into a draft release.
+# A version tag starts it. Started by hand, it builds the files without a release.
+# Signing is skipped until SignPath is set up, see docs/CODE-SIGNING.md.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-2025
+    # Signing waits for an approval by hand.
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      SIGN: ${{ github.ref_type == 'tag' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare the versions
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          grep -q "^#define AppVersion \"$version\"" installer/CircuitForge.iss
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Fixed versions, compared with the checksums of their official releases.
+      - name: Install KiCad and Inno Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Install-Tool($url, $sum, $options) {
+            $file = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetFileName($url))
+            curl.exe --fail --silent --show-error --location --retry 3 --output $file $url
+            if ($LASTEXITCODE) { throw "Download failed: $url" }
+            if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $sum) { throw "Wrong checksum: $url" }
+            $p = Start-Process $file -ArgumentList $options -Wait -PassThru
+            if ($p.ExitCode) { throw "Setup failed with $($p.ExitCode): $url" }
+          }
+          Install-Tool 'https://github.com/KiCad/kicad-source-mirror/releases/download/10.0.8/kicad-10.0.8-x86_64.exe' '5652b9ed52fca4aa63ec2ec61c8bfd4fab4f6a2fbfdb441def2972b0e9b2dfc7' '/S', '/allusers'
+          Install-Tool 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732' '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS', "/DIR=$env:RUNNER_TEMP\inno"
+          $kicad = "$env:ProgramFiles\KiCad\10.0\bin\kicad-cli.exe"
+          & $kicad version
+          if ($LASTEXITCODE) { throw 'KiCad does not start' }
+          "CIRCUITFORGE_KICAD=$kicad" >> $env:GITHUB_ENV
+      # windres puts the icon and the product details into the program.
+      - name: Install the build tools
+        run: |
+          /c/msys64/usr/bin/pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gcc
+          echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
+          rustup set default-host x86_64-pc-windows-gnu
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustc -vV
+      - run: cargo test --release --locked --workspace
+      - name: Build the program
+        env:
+          CIRCUITFORGE_REQUIRE_ICON: '1'
+        run: |
+          cargo build --release --locked
+          mkdir -p out/program out/setup
+          cp target/release/circuitforge.exe out/program/CircuitForge.exe
+      - uses: actions/upload-artifact@v4
+        id: program
+        with:
+          name: program-unsigned
+          path: out/program/CircuitForge.exe
+          if-no-files-found: error
+      - name: Sign the program
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY }}
+          artifact-configuration-slug: program
+          github-artifact-id: ${{ steps.program.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: '7200'
+          output-artifact-directory: out/program
+      - name: Package the portable version and the setup
+        run: |
+          python tests/package.py out/program/CircuitForge.exe
+          MSYS2_ARG_CONV_EXCL='*' "$RUNNER_TEMP/inno/ISCC.exe" /Q installer/CircuitForge.iss
+          cp "CircuitForge-Setup-${{ steps.version.outputs.version }}.exe" out/setup/
+      - uses: actions/upload-artifact@v4
+        id: setup
+        with:
+          name: setup-unsigned
+          path: out/setup/*.exe
+          if-no-files-found: error
+      - name: Sign the setup
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY }}
+          artifact-configuration-slug: setup
+          github-artifact-id: ${{ steps.setup.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: '7200'
+          output-artifact-directory: out/setup
+      - name: Check the finished files
+        shell: pwsh
+        run: |
+          foreach ($file in 'CircuitForge.exe', (Get-Item out/setup/*.exe).FullName) {
+            $v = (Get-Item $file).VersionInfo
+            $s = (Get-AuthenticodeSignature $file).Status
+            "$file | $($v.ProductName) $($v.ProductVersion) | $s"
+            if ("$($v.ProductName)".Trim() -ne 'CircuitForge' -or "$($v.ProductVersion)".Trim() -ne '${{ steps.version.outputs.version }}') { throw 'Wrong product details' }
+            if ($env:SIGN -eq 'true' -and $s -ne 'Valid') { throw 'Not signed' }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            out/setup/*.exe
+            CircuitForge-Windows.zip
+          if-no-files-found: error
+  draft:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: files
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          find files -type f
+          gh release create "v$VERSION" --draft --verify-tag --title "CircuitForge $VERSION" \
+            --notes "Write here what is new. [Code signing policy](https://github.com/$GH_REPO/blob/main/docs/CODE-SIGNING.md), [privacy policy](https://github.com/$GH_REPO/blob/main/docs/PRIVACY.md)" \
+            $(find files -type f)

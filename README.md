@@ -30,11 +30,11 @@ CircuitForge is in active development. Passing the checks does not prove that a 
 
 You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or a later 10.0 version](https://www.kicad.org/download/) with its standard libraries.
 
-1. Download `CircuitForge-Setup-0.4.11.exe` from the Releases page and run it. Setup lists the coding agents it finds and connects the ticked ones.
+1. Download [CircuitForge-Setup-0.4.11.exe](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.11/CircuitForge-Setup-0.4.11.exe) and run it. Setup lists the coding agents it finds and connects the ticked ones.
 2. Restart those agents.
 3. Open CircuitForge. The first time, a short introduction shows how it works and how agents connect. Then choose **New project** or **Open existing project**.
 
-`CircuitForge-Windows.zip` is the portable version. Extract it and run `CircuitForge.exe`.
+[CircuitForge-Windows.zip](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.11/CircuitForge-Windows.zip) is the portable version. Extract it and run `CircuitForge.exe`.
 
 From 0.4.11 on, an **Update** button shows when a newer release is out. It downloads the setup file, checks it and opens it.
 
@@ -109,7 +109,7 @@ Then ask your agent something like *"Build a USB-C powered LED circuit in Circui
 - **Platforms.** CircuitForge is made for Windows. Linux is planned next. The command line and MCP server of an earlier version have run there.
 - **Cut pours.** The ready fix joins the pieces where a via or a short track fits. Other places are named, and you or the agent have to make room there.
 - **Updates.** The **Update** button needs a copy installed with the setup. The portable version opens the release page.
-- **Signing.** The setup is not digitally signed, so Windows may show a warning.
+- **Signing.** The setup is not digitally signed yet, so Windows may show a warning. See the [code signing policy](#code-signing-policy).
 
 ## Build from source
 
@@ -128,7 +128,7 @@ python tests/mcp.py target/release/circuitforge.exe
 python tests/part_tracks_ui.py target/release/circuitforge.exe
 ```
 
-To package a release, run `python tests/package.py target/release/circuitforge.exe` and then `python tests/installer.py` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
+After 0.4.11, release files are built on GitHub by [release.yml](.github/workflows/release.yml), see the [code signing policy](docs/CODE-SIGNING.md). To package one on your computer, run `python tests/package.py target/release/circuitforge.exe` and then `python tests/installer.py` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
 
 | Folder | Contents |
 |---|---|
@@ -138,13 +138,20 @@ To package a release, run `python tests/package.py target/release/circuitforge.e
 | `samples/` | Example projects |
 | `tests/` | Workflow tests and packaging |
 | `docs/` | Guides and design notes |
+| `website/` | The [website](https://kirthivasan-mr.github.io/circuitforge/), published when it changes on `main` |
 
 ## Documentation
 
+- [Website](https://kirthivasan-mr.github.io/circuitforge/), with a [guide](https://kirthivasan-mr.github.io/circuitforge/guide.html) for the first board and [how it works](https://kirthivasan-mr.github.io/circuitforge/how-it-works.html)
 - [Workspace guide](docs/WORKSPACE.md): using the editor
 - [Agent guide](docs/PHASE2.md): MCP tools and the command line
+- [Privacy policy](docs/PRIVACY.md) and [code signing policy](docs/CODE-SIGNING.md)
 - [Project overview](docs/OVERVIEW.md): what works and what is planned
 - [Native router](docs/NATIVE-ROUTER.md), [architecture](docs/architecture.md), [roadmap](docs/roadmap.md) and [development log](docs/CIRCUITFORGE-HANDOFF.md)
+
+## Code signing policy
+
+Releases are not signed yet. We plan to apply to [SignPath Foundation](https://signpath.org), which offers code signing for open source projects. The [code signing policy](docs/CODE-SIGNING.md) says who may approve a release and how it is built, and the [privacy policy](docs/PRIVACY.md) says what the program sends.
 
 ## Licence
 

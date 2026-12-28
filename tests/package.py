@@ -1,5 +1,5 @@
 """Assemble local preview archives from an explicit allowlist after the release build."""
-import json, subprocess, shutil, sys, zipfile
+import json, subprocess, shutil, sys, tomllib, zipfile
 from pathlib import Path
 from package_samples import stage
 stage()
@@ -10,6 +10,10 @@ binary=Path(sys.argv[1] if len(sys.argv)>1 else 'target/release/circuitforge.exe
 icon=Path('assets/icon.ico').read_bytes()
 size,start=(int.from_bytes(icon[a:a+4],'little') for a in (14,18))
 assert icon[start:start+size] in binary.read_bytes(),'This build has no icon. Install windres (MinGW binutils) and build again.'
+# Windows shows these, and code signing checks them.
+version=tomllib.loads(Path('Cargo.toml').read_text(encoding='utf8'))['package']['version']
+for name,value in (('ProductName','CircuitForge'),('ProductVersion',version)):
+    assert f'{name}\0'.encode('utf-16-le') in binary.read_bytes() and f'{value}\0'.encode('utf-16-le') in binary.read_bytes(),f'This build has no {name} {value}.'
 if not exe.exists() or exe.read_bytes()!=binary.read_bytes():
     shutil.copy2(binary,exe)
 meta=json.loads(subprocess.check_output(['cargo','metadata','--offline','--locked','--format-version','1','--filter-platform','x86_64-pc-windows-gnu']))
@@ -33,8 +37,8 @@ notices.append('three.js 0.180.0 MIT (embedded 3D viewer modules, ui/vendor/thre
 Path('THIRD-PARTY.txt').write_text('\n\n'.join(notices),encoding='utf8')
 def files(*roots):
     return [p for d in roots for p in Path(d).rglob('*') if p.is_file() and p.suffix not in ('.lck','.kicad_prl','.pyc') and not {'__pycache__','.circuitforge'}&set(p.parts)]
-shared=[Path('README.md'),Path('LICENSE'),Path('THIRD-PARTY.txt'),Path('docs/PHASE2.md'),Path('docs/WORKSPACE.md'),Path('docs/TUTORIAL.md')]+files('samples/Divider','samples/Blank','samples/Probe','samples/TinyTapeout','samples/Examples')
-source=files('src','tests','core','ui','experiments','vendor','assets','installer','docs')+list(Path().glob('*.md'))+list(map(Path,['Cargo.lock','Cargo.toml','.gitignore','build.rs','rust-toolchain.toml','.github/workflows/ci.yml']))
+shared=[Path('README.md'),Path('LICENSE'),Path('THIRD-PARTY.txt'),Path('docs/PHASE2.md'),Path('docs/WORKSPACE.md'),Path('docs/TUTORIAL.md'),Path('docs/PRIVACY.md'),Path('docs/CODE-SIGNING.md')]+files('samples/Divider','samples/Blank','samples/Probe','samples/TinyTapeout','samples/Examples')
+source=files('src','tests','core','ui','experiments','vendor','assets','installer','docs')+list(Path().glob('*.md'))+list(map(Path,['Cargo.lock','Cargo.toml','.gitignore','build.rs','rust-toolchain.toml','.github/workflows/ci.yml','.github/workflows/release.yml']))
 for name,items in [('CircuitForge-Windows.zip',[exe]),('CircuitForge-Agent-Source.zip',source)]:
     entries=sorted(set(shared+items))
     with zipfile.ZipFile(name,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
