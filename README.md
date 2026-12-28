@@ -4,6 +4,8 @@
 
 Rust engine · native Windows app · KiCad 10 files · works with Claude, Codex, Cursor, Copilot, Antigravity, Gemini and any other MCP agent
 
+**[Visit the website](https://kirthivasan-mr.github.io/circuitforge/)** for a demo video and boards in 3D, or [download the latest version](https://github.com/kirthivasan-mr/circuitforge/releases/latest).
+
 ![CircuitForge workspace](docs/workspace.png)
 
 ## What it does
