@@ -25,7 +25,8 @@ Second user's feedback, items G1 to G8 in [FIX-LIMITS.md](FIX-LIMITS.md): edit a
 - **To publish an update:** raise the version, make a GitHub release with the tag `vX.Y.Z` and attach `CircuitForge-Setup-X.Y.Z.exe`. Drafts and pre-releases are not offered. Without a setup file of exactly that name, the button only opens the release page.
 - The download is compared with the SHA-256 that GitHub gives for the file. The setup file is not signed.
 - Copies up to 0.4.10, and the first 0.4.11 build of 27 December, have no button and need one manual update.
-- **Not tested.** The 0.4.11 build with this button was only compiled and packaged. There is no automatic test for this yet, and the other tests were not run again. Tests set `CIRCUITFORGE_UPDATES=off` in `tests/lab.py`.
+- **Tested by hand on 1 January 2027.** The published 0.4.11 found 0.4.12, downloaded its setup file, compared the checksum and opened Setup. The steps in Setup were not clicked through. There is no automatic test. Tests set `CIRCUITFORGE_UPDATES=off` in `tests/lab.py`.
+- The release workflow makes a draft. Publish it from **Releases** with the pencil of the draft itself: `releases/edit/vX.Y.Z` opens an empty second release without files.
 
 ## Limits found in use | 26 December 2026
 
