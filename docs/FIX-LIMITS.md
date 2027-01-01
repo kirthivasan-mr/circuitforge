@@ -108,6 +108,7 @@ Not a fault of CircuitForge: Codex refused two commits that would have left more
 | [x] G5 | P2 | Parts are placed without regard to noise. | Done: **Placement advice** groups the parts, warns about close pairs and suggests free places on a board without tracks. | The review names such pairs. |
 | [x] G6 | P3 | Downloaded parts have to be unpacked by hand. | Done: **Import part** opens the ZIP. | A ZIP can be chosen in **Import part**. |
 | [x] G7 | P1 | The footprint of a placed part cannot be replaced. | Done: click **Footprint** in the inspector. Tracks stay as they are. | `tests/footprint_ui.py` passes. |
+| [x] G9 | P2 | Tracks that an agent worked out itself climb in tiny steps. | Done: they are made plain when sent, and **Straighten tracks** does it for saved boards. | `tests/straight_ui.py` passes. |
 | [ ] G8 | P3 | SnapEDA and Ultra Librarian have to be searched in a browser. | Checked on 1 January 2027: both [SnapEDA's terms](https://www.snapeda.com/about/terms/) (5.1 j) and [Ultra Librarian's](https://www.ultralibrarian.com/legal) forbid automated access. SnapEDA allows it with written permission and has an [API on request](https://www.snapeda.com/get-api/), with a free version. Ask for access first. | SnapEDA has given access, or the item is dropped. |
 
 ## Proof on real hardware

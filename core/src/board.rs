@@ -300,6 +300,8 @@ mod silk;
 pub use facts::{Facts, datasheet_review, needs_datasheet};
 pub use ipc::{ipc_review, named_voltage};
 pub use silk::tidy_references;
+mod straight;
+pub use straight::{Gaps, step_review, straighten, track_ids};
 mod sync;
 pub use sync::synchronize;
 pub mod packages;

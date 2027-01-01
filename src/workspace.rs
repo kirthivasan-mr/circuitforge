@@ -521,7 +521,14 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
             &Default::default(),
             &Default::default(),
         ),
-        "draft" => project.draft(serde_json::from_value(v["draft"].clone())?),
+        "draft" => {
+            let mut draft = v["draft"].clone();
+            // Tracks that the user draws stay as they are drawn.
+            if draft.is_object() && draft["straighten"].is_null() {
+                draft["straighten"] = json!(false);
+            }
+            project.draft(serde_json::from_value(draft)?)
+        }
         "batch" => project.batch(serde_json::from_value(v["moves"].clone())?),
         "validate" => crate::api::call(project, "validate", v),
         "transaction" => crate::api::call(project, "transaction", v),

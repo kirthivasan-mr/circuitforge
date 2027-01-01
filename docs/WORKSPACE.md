@@ -375,6 +375,15 @@ Run **Placement advice…** from the command list. It sorts the parts of the sav
 
 On a board without tracks it also suggests free places for those parts and for decoupling capacitors that are far from their chip. **Move parts** makes that one draft edit. Connectors, locked parts and parts at the board edge stay. The groups are a guess from names, pin names and nets, so give nets clear names such as `ADC_IN` or `SW`.
 
+## Straighten tracks
+
+An agent that works out its own path can leave tracks that climb in tiny steps. They connect, but look rough and are hard to edit.
+
+- **Agent tracks** are made plain by themselves when the agent sends them. The result names them under `validation.straightened`. With `straighten:false` the agent keeps its points.
+- **Saved tracks:** run **Straighten tracks…** from the command list. You see the checked result before you save. Agents use `cf_draft` with `straighten:true`.
+
+Ends, vias and branches stay in place. A new piece keeps the board's clearance to everything else, or at least the distance the steps had. Locked and grouped tracks, arcs, curves made of short pieces and tracks you draw yourself are not changed. Steps without room for a plain track stay, and the review lists them.
+
 ## Pin types
 
 ERC compares the electrical type of connected pins, such as Output or Power input. When a library gives a pin the wrong type, select the part on the schematic and choose **Pin types…** in the inspector.

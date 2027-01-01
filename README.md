@@ -56,6 +56,7 @@ Then ask your agent something like *"Build a USB-C powered LED circuit in Circui
 - **Import part** opens the ZIP of a part site directly.
 - **Pin types…** shows and changes the electrical type of each pin, which ERC uses.
 - **Placement advice…** groups parts as connectors, power, noisy and sensitive, warns about close pairs and suggests places on a board without tracks.
+- Stepped tracks that an agent worked out itself become plain straight and 45° tracks. **Straighten tracks…** does it for a saved board.
 - Silkscreen text keeps clear of parts, pads, lines and other text when you move parts or update the PCB.
 - CircuitForge opens your last project where you left it.
 

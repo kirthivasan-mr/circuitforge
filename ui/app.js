@@ -183,6 +183,8 @@ function events() {
     }
     if (v.review_note) row('Engineering review', v.review_note);
     if (v.zones?.reason) row('Zones', v.zones.reason, 'bad');
+    if (v.straightened)
+      row('Straightened tracks', v.straightened.pieces_before + ' pieces became ' + v.straightened.pieces_after + ' on ' + v.straightened.nets.join(', ') + '.' + (v.straightened.left ? ' ' + v.straightened.left + ' stretch(es) had no room.' : ''));
     for (const warning of v.advisories || []) {
       const point = warning.xy_nm.map(n => n / 1e6);
       row('Review · ' + (warning.reference || warning.net), warning.message + ' (' + point.map(n => n.toFixed(3)).join(', ') + ' mm)')
@@ -1765,6 +1767,12 @@ function shoveLine(path) {
   if (routes.length || pendingCount()) return say('Check or remove pending edits before shoving.');
   const route = routeData(path);
   stageBoard({autoroute: {shove: {route}, passes: 8}}, 'Shoving copper and running KiCad checks...');
+}
+// Make tracks that climb in tiny steps plain. The checked result is shown before saving.
+function straightenTracks() {
+  if (pendingCount() || preview?.transaction) return say('Save or discard your edits before straightening tracks.');
+  setView(false);
+  stageBoard({straighten: true}, 'Straightening tracks and running KiCad checks…');
 }
 // Put the selected part on the other side of the board, turned over left to right.
 $('flip').onclick = () => {

@@ -78,6 +78,10 @@ pub struct Draft {
     pub sheets: Vec<board::schematic::SheetEdit>,
     #[serde(default)]
     pub zones: Vec<board::Zone>,
+    /// Make tracks that climb in tiny steps plain: true for all saved ones, false
+    /// for none. Without it only the tracks this draft adds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub straighten: Option<bool>,
     /// Set by `amend`: the placements may differ from the earlier layout.
     #[serde(skip)]
     pub layout_again: bool,
@@ -1105,6 +1109,7 @@ impl Project {
             copper: board::CopperEdit::default(),
             sheets: vec![],
             zones: vec![],
+            straighten: Some(false),
             layout_again: false,
         })
     }
@@ -1131,6 +1136,7 @@ impl Project {
             copper: copper_edit,
             mut sheets,
             mut zones,
+            straighten,
             layout_again,
         } = d;
         ensure!(
@@ -1167,6 +1173,7 @@ impl Project {
         ) + moves.len()
             + routes.len()
             + copper_edit.len()
+            + usize::from(straighten == Some(true))
             + zones.len()
             + sheets
                 .iter()
@@ -1344,6 +1351,26 @@ impl Project {
             * 1e6)
             .ceil() as i64;
         board::default_zones(&placed, &mut zones, inset)?;
+        let gaps = quality::gaps(&settings, p.with_extension("kicad_dru").is_file());
+        // Steps are made plain before the router works around the drawn tracks.
+        let mut straightened = Value::Null;
+        let mut plain = |text: String| -> Result<String> {
+            if straighten.is_some() || routes.is_empty() && copper_edit.tracks.is_empty() {
+                return Ok(text);
+            }
+            let old = board::track_ids(&saved)?;
+            let mut new = board::track_ids(&text)?;
+            new.retain(|id| !old.contains(id));
+            let (text, report) = board::straighten(&text, Some(&new), gaps)?;
+            straightened = report;
+            Ok(text)
+        };
+        let drawn = if routes.is_empty() {
+            placed
+        } else {
+            board::edit_pcb(&placed, &[], &routes, &[], uuid)?
+        };
+        let placed = plain(drawn)?;
         let updated = if let Some(options) = &autoroute {
             let placed = if let Some(count) = options.copper_layers {
                 board::router::expand_stack(&placed, count)?
@@ -1351,11 +1378,6 @@ impl Project {
                 placed
             };
             // Drawn tracks come first. The router works around them.
-            let placed = if routes.is_empty() {
-                placed
-            } else {
-                board::edit_pcb(&placed, &[], &routes, &[], uuid)?
-            };
             let (placed, copper, report) = autoroute::run(&placed, &settings, options, uuid)?;
             let with_vias = copper.with_vias(&placed, uuid)?;
             routes = copper.routes;
@@ -1363,8 +1385,21 @@ impl Project {
             zones.extend(copper.zones);
             routing = report;
             board::edit_pcb(&with_vias, &[], &routes, &zones, uuid)?
+        } else if zones.is_empty() {
+            placed
         } else {
-            board::edit_pcb(&placed, &[], &routes, &zones, uuid)?
+            board::edit_pcb(&placed, &[], &[], &zones, uuid)?
+        };
+        let updated = if straighten == Some(true) {
+            let (text, report) = board::straighten(&updated, None, gaps)?;
+            ensure!(
+                !report.is_null() || count > 1,
+                "There are no stepped tracks that can be made plain"
+            );
+            straightened = report;
+            text
+        } else {
+            updated
         };
         let model = board::inspect(&updated)?;
         let layers = |m: &Value| {
@@ -1552,6 +1587,7 @@ impl Project {
         let copper = board.is_some()
             || fab_profile.is_some()
             || autoroute.is_some()
+            || straighten == Some(true)
             || sync_pcb
             || layout.is_some()
             || !routes.is_empty()
@@ -1637,6 +1673,9 @@ impl Project {
             check["not_placed"] = json!(left_out);
         }
 
+        if !straightened.is_null() {
+            check["straightened"] = straightened;
+        }
         if !routes.is_empty() {
             let warnings: Vec<_> = routes
                 .iter()
@@ -1739,7 +1778,7 @@ impl Project {
                 && tree(&candidate, None)? == digest,
             CHANGED
         );
-        let ticket = json!({"outline":board,"accept":accept,"not_placed":left_out,"fab_profile":fab_profile,"autoroute":autoroute,"routed_vias":routed_vias,"sync_pcb":sync_pcb,"layout":layout,"placements":placements,"moves":moves,"sheets":sheets,"routes":routes,"copper":copper_edit,"zones":zones,"attempt":dir.file_name().unwrap().to_str(),"project":self.root,"board":self.name,"revision":revision,"digest":digest,"id":id,"xy_nm":xy,"validation":check});
+        let ticket = json!({"outline":board,"accept":accept,"not_placed":left_out,"fab_profile":fab_profile,"autoroute":autoroute,"routed_vias":routed_vias,"sync_pcb":sync_pcb,"layout":layout,"placements":placements,"moves":moves,"sheets":sheets,"routes":routes,"copper":copper_edit,"zones":zones,"straighten":straighten,"attempt":dir.file_name().unwrap().to_str(),"project":self.root,"board":self.name,"revision":revision,"digest":digest,"id":id,"xy_nm":xy,"validation":check});
         let bytes = serde_json::to_vec(&ticket)?;
         let tx = hash(&bytes);
         fs::write(dir.join("ticket.json"), bytes)?;
@@ -1818,6 +1857,7 @@ impl Project {
             ("routes", "routes"),
             ("copper", "copper"),
             ("zones", "zones"),
+            ("straighten", "straighten"),
         ] {
             let v = t[from].take();
             if !v.is_null() {

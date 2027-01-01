@@ -16,7 +16,7 @@ OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE
 
 ## 0.4.12 | 1 January 2027
 
-Second user's feedback, items G1 to G8 in [FIX-LIMITS.md](FIX-LIMITS.md): edit and delete imported parts, replace footprints, ZIP import, pin types, placement advice, tidy silkscreen and the last project. The files are named in the list below. Package from a clean checkout: `tests/package.py` takes every file in `samples/`, also KiCad's local `.history` folders.
+Second user's feedback, items G1 to G8 in [FIX-LIMITS.md](FIX-LIMITS.md): edit and delete imported parts, replace footprints, ZIP import, pin types, placement advice, tidy silkscreen and the last project. The files are named in the list below. The first 0.4.12 files of 1 January were replaced the same day by a build with **Straighten tracks**. Copies of the first build have the same version number, so they get no update button for it. Package from a clean checkout: `tests/package.py` takes every file in `samples/`, also KiCad's local `.history` folders.
 
 ## Update button | 27 December 2026
 
@@ -41,6 +41,7 @@ Second user's feedback, items G1 to G8 in [FIX-LIMITS.md](FIX-LIMITS.md): edit a
 - **Part import.** `src/project/import.rs` prepares the files beside the project, then moves them in and adds the table rows. A failed step takes the earlier ones back. `src/project/import/own.rs` changes and deletes imported parts. It touches only libraries whose table rows say `Imported`.
 - **Replace a footprint.** `any_package` on a sheet symbol allows a package outside the symbol's filters. `sync::merge` puts a new package on the board with the old pose, side and UUIDs, and `refresh` draws changed library footprints again. UI in `ui/footprint.js`, test `tests/footprint_ui.py`.
 - **Placement advice.** `core/src/board/placement/advice.rs` sorts parts by net, pin and name, and searches free places. Review notes `noise_near`, `cf_inspect` query `placement`, UI in `ui/advice.js`.
+- **Straighten tracks.** `core/src/board/straight.rs` finds chains that zigzag in short pieces and searches the path with the fewest pieces, checked against exact copper shapes, holes, edges and keepouts. `Draft.straighten`: None for an agent's new tracks, `true` for the whole board, `false` for none (the editor's own drafts). Note `stepped_track`, test `tests/straight_ui.py`. The CAN logger went from 2,204 to 1,617 pieces with the same KiCad report.
 - **ZIP import.** `src/project/import/unzip.rs` reads only KiCad and 3D files and writes them under plain names. It uses `miniz_oxide`.
 - **Pin types.** `core/src/board/schematic/pins.rs` changes the type in the `lib_symbols` copy of the sheet. `compatible` ignores the type, so more parts with that symbol can be placed. No list of changes is stored: `pin_changes` compares the sheets with the libraries.
 - **Last project.** `active::last` reads `active-project.json` and `last-view.json`. It returns nothing while another window holds the session lock.

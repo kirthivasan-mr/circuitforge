@@ -320,6 +320,24 @@ pub(super) fn review_loads(text: &str, validation: &mut Value, loads: &board::Lo
     Ok(())
 }
 
+/// The distances that moved tracks keep. A project with custom rules can ask for
+/// more in places, so there tracks come no closer than 1 mm unless they were.
+pub(super) fn gaps(settings: &Value, custom: bool) -> board::Gaps {
+    let rules = &settings["board"]["design_settings"]["rules"];
+    let get = |k: &str, or: f64| rules[k].as_f64().unwrap_or(or);
+    let class = settings["net_settings"]["classes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["clearance"].as_f64())
+        .fold(0.2, f64::max);
+    let copper = class.max(get("min_clearance", 0.));
+    board::Gaps {
+        copper: if custom { copper.max(1.) } else { copper },
+        edge: get("min_copper_edge_clearance", 0.5),
+        hole: get("min_hole_clearance", 0.25),
+    }
+}
 /// Spacing by voltage, holes, solder reliefs and layer changes that are not needed.
 pub(super) fn review_ipc(
     text: &str,
@@ -382,6 +400,7 @@ pub(super) fn review(
     }
     let mut advice = board::electrical_review(text)?;
     advice.extend(board::noise_review(text)?.into_iter().take(10));
+    advice.extend(board::step_review(text)?);
     validation["advisories"] = json!(advice);
     validation["fab_profile"] = active(settings, model)?;
     let key = |v: &Value| {
