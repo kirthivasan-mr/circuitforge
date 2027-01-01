@@ -151,6 +151,7 @@ fn sheet_round_trip_and_protected_edits() {
     let mut edit = SheetEdit {
         file: "Blank.kicad_sch".into(),
         symbols: vec![SymbolEdit {
+            any_package: false,
             id: None,
             lib: "CircuitForge:Resistor".into(),
             reference: "R1".into(),
@@ -571,6 +572,7 @@ fn connect_places_and_wires_pins_in_one_edit() {
     let text = include_str!("../../samples/Blank/Blank.kicad_sch");
     const M: i64 = 1_270_000;
     let part = |r: &str, lib: &str, x: i64| SymbolEdit {
+        any_package: false,
         id: None,
         lib: lib.into(),
         reference: r.into(),
@@ -680,6 +682,7 @@ fn labels_and_no_connect_resolve_on_pins() {
     let text = include_str!("../../samples/Blank/Blank.kicad_sch");
     const M: i64 = 1_270_000;
     let part = |r: &str, x: i64| SymbolEdit {
+        any_package: false,
         id: None,
         lib: "CircuitForge:Resistor".into(),
         reference: r.into(),

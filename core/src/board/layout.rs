@@ -113,6 +113,9 @@ pub struct Options {
     pub corner: bool,
     /// References that are left for a later layout.
     pub not_placed: BTreeSet<String>,
+    /// Footprints that are drawn again from their changed library. Nothing else
+    /// on the board is brought up to date then.
+    pub refresh: BTreeSet<String>,
     /// Symbols whose footprints leave a board that already has parts.
     pub remove: BTreeSet<String>,
 }
@@ -138,13 +141,13 @@ struct Site {
     saved: BTreeMap<String, ([i64; 2], f64)>,
 }
 /// The outline as loops, unless a rectangle or circle says it all.
-fn odd_shape(b: &Node) -> Vec<Vec<[i64; 2]>> {
+pub(super) fn odd_shape(b: &Node) -> Vec<Vec<[i64; 2]>> {
     if placement::rectangle(b).is_ok() {
         return vec![];
     }
     outline::loops(b).unwrap_or_default()
 }
-fn is_round(b: &Node) -> bool {
+pub(super) fn is_round(b: &Node) -> bool {
     placement::rectangle(b).is_ok_and(|(g, _, _)| g.tag() == "gr_circle")
 }
 /// Whether parts can only be added to this board, not laid out from scratch.
@@ -196,7 +199,7 @@ fn extend(
     let mut made = build(
         blank, sheets, netlist, placements, options, &site, load, uid,
     )?;
-    let (text, changes) = sync::merge(pcb, &made.text, &options.remove, false)?;
+    let (text, changes) = sync::merge(pcb, &made.text, &options.remove, &options.refresh, false)?;
     made.text = text;
     made.changes = Some(changes);
     Ok(made)
@@ -511,6 +514,15 @@ fn build(
             &detail
         };
         let pins = def["pins"].as_array().context("missing library pins")?;
+        // The sheet can hold another electrical type than the built-in library.
+        let kind = |pin: &Value| -> Value {
+            let saved = detail["pins"].as_array().into_iter().flatten();
+            saved
+                .filter(|p| p["number"] == pin["number"])
+                .map(|p| p["electrical_type"].clone())
+                .next()
+                .unwrap_or_else(|| pin["electrical_type"].clone())
+        };
         let name = sym
             .all("property")
             .find(|f| f.arg(1) == "Footprint")
@@ -545,11 +557,12 @@ fn build(
                 .unwrap_or("");
             let selected = pin["alternates"]
                 .as_array()
-                .and_then(|list| list.iter().find(|p| p["name"] == alternate))
-                .unwrap_or(pin);
+                .and_then(|list| list.iter().find(|p| p["name"] == alternate));
+            let kind = selected.map_or_else(|| kind(pin), |p| p["electrical_type"].clone());
+            let selected = selected.unwrap_or(pin);
             let text = format!(
                 " {entry} (pinfunction {}) (pintype {})",
-                selected["name"], selected["electrical_type"]
+                selected["name"], kind
             );
             // Verified above: one or more copper pads carry this number and none has a net.
             let mut mapped = 0;
@@ -694,6 +707,7 @@ fn build(
             corner: false,
             not_placed: not_placed.clone(),
             remove: BTreeSet::new(),
+            refresh: BTreeSet::new(),
         };
         let sorted: Vec<Sheet> = sheets
             .iter()

@@ -421,6 +421,7 @@ function controls() {
   $('manufacture').hidden = !model;
   $('reset').disabled = busy || !n;
   $('open').disabled = busy;
+  if ($('changeFootprint')) $('changeFootprint').disabled = busy || following || !!viewerSession;
   $('apply').disabled =
     $('x').disabled =
     $('y').disabled =
@@ -471,6 +472,7 @@ function inspect() {
     d.append(el('span', k), el('b', v));
     info.append(d);
   }
+  if (p.library) info.append(footprintButton(p.library));
   $('x').value = p.x;
   $('y').value = p.y;
   const list = el('div', '', 'pads');
@@ -1263,7 +1265,11 @@ async function openBoard(file, path, options={}) {
     let next;
     try { next = await api('open', { file, path,...options }); }
     catch(e){ $('openError').textContent=e.message; $('chooser').showModal(); return; }
-    if(next.empty){ if(next.welcome) showWelcome(); else $('chooser').showModal(); return; }
+    if(next.empty){
+      $('openError').textContent=next.message || '';
+      if(next.welcome) showWelcome(); else $('chooser').showModal();
+      return;
+    }
     if(next.cancelled){
       if(drop) saveNow();
       if(choosing || !model) $('chooser').showModal();
@@ -1409,7 +1415,8 @@ function showModel(next, file, keep = false) {
     recovering=false;
     historyLog.push(...kept);
     if (wasSch) setView(true);
-  } else if (file === 'blank' || model.open_sheet) setView(true);
+  } else if (file === 'blank' || model.open_sheet) setView(true, docs.find((d) => d.file === model.open_sheet) || sheet);
+  if (!keep) saveView();
 }
 // Agent activity: poll the MCP feed of the open project. While an agent works,
 // a badge says so and its drafts and commits show read-only as they happen.
@@ -1712,7 +1719,7 @@ $('syncBoard').onclick = () => task('Checking linked footprints and copper...', 
   for (const change of v.pcb_diff) {
     const row = rows.insertRow();
     row.title = change.symbol_id;
-    for (const value of [change.action + (change.nets_changed ? ' (nets)' : ''),
+    for (const value of [(change.footprint_changed && change.action === 'change' ? 'new footprint' : change.action) + (change.nets_changed ? ' (nets)' : ''),
       change.reference,describe(change.before),describe(change.after)]) row.insertCell().textContent = value;
   }
   $('syncStatus').textContent = v.pcb_diff.length+' linked changes. '+v.unrouted+' unrouted. '+

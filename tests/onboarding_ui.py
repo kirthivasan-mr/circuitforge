@@ -198,8 +198,49 @@ def palette(page):
     expect(page.locator("#projectName")).to_be_focused()
 
 
+def ready(page):
+    expect(page.locator("#open")).to_be_enabled(timeout=60000)
+    page.wait_for_function("typeof model !== 'undefined' && !!model", timeout=60000)
+    assert not page.is_visible("#chooser") and not page.is_visible("#welcome")
+    return page.evaluate("[model.board, !!sch]")
+
+
+def last_project(pw):
+    """A start without a file goes on with the last project, on the view it was left in."""
+
+    def leave_on(button, sch):
+        def steps(page):
+            shown = ready(page)
+            with page.expect_response(lambda r: '"op":"view"' in (r.request.post_data or "")):
+                page.click(button)
+            return shown + [sch]
+        return steps
+
+    def other_window(page):
+        assert ready(page) == [board.name, False], "the board was shown last"
+        # The project is open here, so a second window asks.
+        session(pw, lambda second: expect(second.locator("#chooser")).to_be_visible(timeout=30000))
+
+    def missing(page):
+        expect(page.locator("#chooser")).to_be_visible(timeout=30000)
+        expect(page.locator("#openError")).to_contain_text("moved, renamed or deleted")
+        assert board.name in page.inner_text("#openError")
+
+    def on_sheet(page):
+        assert ready(page) == [board.name, True], "the schematic was shown last"
+        with page.expect_response(lambda r: '"op":"view"' in (r.request.post_data or "")):
+            page.click("#pcb")
+
+    session(pw, leave_on("#schematic", True), str(board))
+    session(pw, on_sheet)
+    session(pw, other_window)
+    board.parent.rename(root / "Moved")
+    session(pw, missing)
+
+
 with sync_playwright() as pw:
     session(pw, first_run)
     session(pw, second_run)
     session(pw, palette, str(board))
+    last_project(pw)
 print("PASS introduction, agent connection, project chooser, command palette", root)

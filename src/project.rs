@@ -347,6 +347,39 @@ fn sheets(root: &Path) -> Result<Vec<board::Sheet>> {
     }
     Ok(found)
 }
+/// Pins whose electrical type was changed in the sheets, compared with the
+/// libraries as they are now. Libraries that are not installed are left out.
+fn pin_changes(project: &Path, root: &Path) -> Result<Vec<Value>> {
+    let mut texts: Vec<String> = sheets(root)?.into_iter().map(|s| s.text).collect();
+    texts.sort();
+    texts.dedup(); // A sheet that is used twice.
+    let mut ids = std::collections::BTreeSet::new();
+    for text in &texts {
+        ids.extend(board::schematic::placed_symbols(text)?);
+    }
+    let mut defs: std::collections::BTreeMap<String, Value> = board::schematic::library()?
+        .into_iter()
+        .filter_map(|d| Some((d["lib"].as_str()?.to_owned(), d)))
+        .collect();
+    let mut groups = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for id in &ids {
+        if let Some((group, _)) = id.split_once(':') {
+            groups.entry(group).or_default().push(id);
+        }
+    }
+    for ids in groups.into_values() {
+        for (id, text) in catalog::definitions(project, ids.into_iter()).unwrap_or_default() {
+            defs.insert(id, board::catalog::detail(&text)?);
+        }
+    }
+    let mut out = vec![];
+    for text in &texts {
+        out.extend(board::schematic::changed_types(text, |lib| {
+            defs.get(lib).cloned()
+        })?);
+    }
+    Ok(out)
+}
 /// Every part needs its own reference across all sheets. Only units of one
 /// part share one.
 fn unique_references(root: &Path, new: &std::collections::HashSet<&str>) -> Result<()> {
@@ -671,7 +704,19 @@ impl Project {
             _ => Ok(json!({"discarded": true})),
         }
     }
+    /// Pins of the saved schematic whose type differs from the library.
+    pub fn pin_changes(&self) -> Result<Vec<Value>> {
+        pin_changes(&self.root, &self.path().with_extension("kicad_sch"))
+    }
     /// Footprints with absolute pad centres, tracks and vias.
+    /// Part groups, noise warnings and better places for the saved board.
+    pub fn placement(&self) -> Result<Value> {
+        let rev = tree(&self.root, None)?;
+        let mut v = board::placement_advice(&fs::read_to_string(self.path())?)?;
+        ensure!(tree(&self.root, None)? == rev, CHANGED);
+        v["revision"] = json!(rev);
+        Ok(v)
+    }
     pub fn board(&self) -> Result<Value> {
         let rev = tree(&self.root, None)?;
         let mut v = board::pads(&fs::read_to_string(self.root.join(&self.name))?)?;
@@ -1134,6 +1179,7 @@ impl Project {
                         + s.connect.len()
                         + s.labels.len()
                         + s.no_connect.len()
+                        + s.pin_types.len()
                         + s.rails.len()
                         + s.groups.len()
                         + usize::from(s.arrange.is_some())
@@ -1678,6 +1724,9 @@ impl Project {
                 check["repeated_power"] = json!(repeated);
             }
             check["grouping"] = json!(grouping);
+            if sheets.iter().any(|s| !s.pin_types.is_empty()) {
+                check["pin_types"] = json!(pin_changes(&candidate, &candidate.join(&sch))?);
+            }
             check["datasheets"] = self.datasheets(dir, &candidate.join(&sch), &loads)?;
         }
         check["can_save"] = json!(can_save);

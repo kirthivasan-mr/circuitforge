@@ -30,11 +30,11 @@ CircuitForge is in active development. Passing the checks does not prove that a 
 
 You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or a later 10.0 version](https://www.kicad.org/download/) with its standard libraries.
 
-1. Download [CircuitForge-Setup-0.4.11.exe](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.11/CircuitForge-Setup-0.4.11.exe) and run it. Setup lists the coding agents it finds and connects the ticked ones.
+1. Download [CircuitForge-Setup-0.4.12.exe](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.12/CircuitForge-Setup-0.4.12.exe) and run it. Setup lists the coding agents it finds and connects the ticked ones.
 2. Restart those agents.
 3. Open CircuitForge. The first time, a short introduction shows how it works and how agents connect. Then choose **New project** or **Open existing project**.
 
-[CircuitForge-Windows.zip](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.11/CircuitForge-Windows.zip) is the portable version. Extract it and run `CircuitForge.exe`.
+[CircuitForge-Windows.zip](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.12/CircuitForge-Windows.zip) is the portable version. Extract it and run `CircuitForge.exe`.
 
 From 0.4.11 on, an **Update** button shows when a newer release is out. It downloads the setup file, checks it and opens it.
 
@@ -48,6 +48,16 @@ Click **Connect agents**, leave the ones you want ticked and click **Connect**. 
 Then ask your agent something like *"Build a USB-C powered LED circuit in CircuitForge and route it."* See the [agent guide](docs/PHASE2.md) for the tools.
 
 ## What is new
+
+**0.4.12**: imported parts and footprints can be changed, and the editor helps with noise and tidy text.
+
+- Click **Footprint** in the inspector to replace the footprint of a part that is already placed. It keeps its place, side and nets. Tracks are not moved.
+- **Edit files…** and **Delete part…** change or remove an imported part, for example to add a 3D model later.
+- **Import part** opens the ZIP of a part site directly.
+- **Pin types…** shows and changes the electrical type of each pin, which ERC uses.
+- **Placement advice…** groups parts as connectors, power, noisy and sensitive, warns about close pairs and suggests places on a board without tracks.
+- Silkscreen text keeps clear of parts, pads, lines and other text when you move parts or update the PCB.
+- CircuitForge opens your last project where you left it.
 
 **0.4.11**: a stronger autorouter, tidier schematics and a clearer 3D view.
 
@@ -65,7 +75,7 @@ Then ask your agent something like *"Build a USB-C powered LED circuit in Circui
 - Agents can add parts to a board that already has some. They cannot change the outline you asked for without your word.
 - Click anywhere on a part to select it. Select several with a box or **Ctrl+A** and move them together.
 - The project reloads when its files change, and unsaved edits are kept.
-- **Import part** adds downloaded KiCad files. The start window has four example boards, and a tutorial leads to a first board.
+- **Import part** adds downloaded KiCad files, which you can change or delete later. The start window has four example boards, and a tutorial leads to a first board.
 - A strip shows which step an agent is working on.
 
 **0.4.7**: parts that KiCad lacks, and round boards.
@@ -128,7 +138,7 @@ python tests/mcp.py target/release/circuitforge.exe
 python tests/part_tracks_ui.py target/release/circuitforge.exe
 ```
 
-After 0.4.11, release files are built on GitHub by [release.yml](.github/workflows/release.yml), see the [code signing policy](docs/CODE-SIGNING.md). To package one on your computer, run `python tests/package.py target/release/circuitforge.exe` and then `python tests/installer.py` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
+Release files are built on GitHub by [release.yml](.github/workflows/release.yml), see the [code signing policy](docs/CODE-SIGNING.md). To package one on your computer, run `python tests/package.py target/release/circuitforge.exe` and then `python tests/installer.py` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)).
 
 | Folder | Contents |
 |---|---|

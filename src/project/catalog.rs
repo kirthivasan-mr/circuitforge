@@ -422,15 +422,26 @@ impl Project {
                     modules.insert(format!("{group}:{name}"), path);
                 }
             }
+            // The user may look beyond the symbol's own filters. All installed files
+            // are too many to read, so that needs a search text.
+            const MOST: usize = 400;
+            let all = a["all"] == true;
+            let mut read = 0;
             for (module, path) in modules {
+                let usual = board::packages::candidate(&def, &module);
+                let mine = workspace
+                    && module
+                        .split_once(':')
+                        .is_some_and(|(g, _)| own.contains_key(g));
                 if !module.to_ascii_lowercase().contains(&filter)
-                    || !board::packages::candidate(&def, &module)
+                    || !(usual || mine || all && filter.len() > 1 && read < MOST)
                 {
                     continue;
                 }
+                read += usize::from(!usual && !mine);
                 match fs::read_to_string(&path)
                     .map_err(anyhow::Error::from)
-                    .and_then(|src| board::packages::verify(&def, &module, &src))
+                    .and_then(|src| board::packages::verify_as(&def, &module, &src, true))
                 {
                     Ok(info) => packages.push(info),
                     Err(_) => skipped += 1,
@@ -438,7 +449,9 @@ impl Project {
             }
             packages.sort_by_key(|p| {
                 let n = p["footprint"].as_str().unwrap();
-                if p["footprint"] == def["footprint"] {
+                if p["outside_filters"] == true {
+                    3
+                } else if p["footprint"] == def["footprint"] {
                     0
                 } else if n.ends_with("Metric") || n.ends_with("P2.54mm_Vertical") {
                     1
@@ -454,7 +467,7 @@ impl Project {
                 (start + 25).min(packages.len())
             };
             return Ok(
-                json!({"revision":revision,"symbol":id,"packages":packages[start..end],"skipped":skipped,"total":packages.len(),"next":(end<packages.len()).then_some(end),"note":"Numbering verified only. Body is F.Fab extent. Pitch is minimum pad-center spacing. Check the manufacturer drawing."}),
+                json!({"revision":revision,"symbol":id,"packages":packages[start..end],"skipped":skipped,"total":packages.len(),"more":read>=MOST,"next":(end<packages.len()).then_some(end),"note":"Numbering verified only. Body is F.Fab extent. Pitch is minimum pad-center spacing. Check the manufacturer drawing."}),
             );
         }
         if a["item"] == "footprint" && source == "project" {

@@ -13,6 +13,7 @@ pub const MISSING: &str = "No project is open in CircuitForge. Do not design in 
 /// project takes it.
 const REQUEST: &str = "open-request.json";
 const REQUEST_MS: u128 = 30_000;
+const VIEW: &str = "last-view.json";
 pub fn home() -> Result<PathBuf> {
     Ok(std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
@@ -61,6 +62,30 @@ pub fn publish(p: &Project, revision: &Value) -> Result<()> {
         &dir.join("active-project.json"),
         &serde_json::to_vec(&data)?,
     )
+}
+/// The project that was open last and the sheet that was shown, for the next start.
+/// None while another window has it open, so that one project is not edited twice.
+pub fn last() -> Option<(PathBuf, Value)> {
+    let dir = directory().ok()?;
+    let read = |name: &str| -> Option<Value> {
+        serde_json::from_slice(&fs::read(dir.join(name)).ok()?).ok()
+    };
+    let path = read("active-project.json")?["path"].as_str()?.to_owned();
+    if current().is_ok() {
+        return None;
+    }
+    let view = read(VIEW).filter(|v| v["path"] == path.as_str());
+    Some((
+        path.into(),
+        view.map_or(Value::Null, |v| v["sheet"].clone()),
+    ))
+}
+/// Remember which sheet is shown, or null for the board.
+pub fn save_view(p: &Project, sheet: &Value) -> Result<()> {
+    let dir = directory()?;
+    fs::create_dir_all(&dir)?;
+    let data = json!({"path":plain(&p.path()),"sheet":sheet.as_str()});
+    atomic(&dir.join(VIEW), &serde_json::to_vec(&data)?)
 }
 pub fn current() -> Result<Project> {
     let dir = directory()?;

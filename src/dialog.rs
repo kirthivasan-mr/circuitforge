@@ -77,20 +77,25 @@ unsafe fn show(what: &Ask) -> Result<Option<String>> {
             Ask::Part(kind) => {
                 d.SetClientGuid(&GUID::from_u128(memory + 4))?;
                 let (title, name, spec) = match kind.as_str() {
+                    "zip" => (
+                        w!("Choose the downloaded ZIP"),
+                        w!("ZIP files"),
+                        w!("*.zip"),
+                    ),
                     "symbol" => (
                         w!("Choose the symbol file"),
                         w!("KiCad symbols"),
-                        w!("*.kicad_sym;*.lib"),
+                        w!("*.kicad_sym;*.lib;*.zip"),
                     ),
                     "footprint" => (
                         w!("Choose the footprint file"),
                         w!("KiCad footprints"),
-                        w!("*.kicad_mod"),
+                        w!("*.kicad_mod;*.zip"),
                     ),
                     _ => (
                         w!("Choose the 3D model"),
                         w!("3D models"),
-                        w!("*.step;*.stp;*.wrl"),
+                        w!("*.step;*.stp;*.wrl;*.zip"),
                     ),
                 };
                 d.SetTitle(title)?;

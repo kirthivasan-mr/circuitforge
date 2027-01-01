@@ -32,9 +32,10 @@ fn pick_part(kind: &str) -> Result<Option<String>> {
     return crate::dialog::ask(crate::dialog::Ask::Part(kind.to_owned()));
     #[cfg(not(windows))]
     zenity(&[match kind {
-        "symbol" => "--file-filter=*.kicad_sym *.lib",
-        "footprint" => "--file-filter=*.kicad_mod",
-        _ => "--file-filter=*.step *.stp *.wrl",
+        "symbol" => "--file-filter=*.kicad_sym *.lib *.zip",
+        "footprint" => "--file-filter=*.kicad_mod *.zip",
+        "zip" => "--file-filter=*.zip",
+        _ => "--file-filter=*.step *.stp *.wrl *.zip",
     }])
 }
 /// Ask where to save a copy of a file. None when the user cancels.
@@ -249,6 +250,24 @@ pub fn install_root() -> Result<PathBuf> {
 }
 /// Marks that this user has seen the introduction. Setup removes it on uninstall.
 const WELCOMED: &str = "welcome-seen";
+/// Open the project of the last session, on the sheet that was shown.
+fn reopen(file: &Path, sheet: Value, p: &mut Option<Project>) -> Result<Value> {
+    ensure!(
+        file.is_file(),
+        "It was moved, renamed or deleted. Open it from its new place, or choose another project."
+    );
+    let next = Project::new(&file.to_string_lossy())?.live()?;
+    let mut scene = next.scene()?;
+    let bare = scene["footprints"].as_array().is_some_and(Vec::is_empty);
+    scene["open_sheet"] = if sheet.is_string() {
+        sheet
+    } else {
+        json!(bare)
+    };
+    crate::active::publish(&next, &scene["revision"])?;
+    *p = Some(next);
+    Ok(scene)
+}
 fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Result<Value> {
     let op = v["op"].as_str().context("action")?;
     if op == "open" {
@@ -257,7 +276,19 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
             "default" if let Some(current) = p.as_ref() => return current.scene(),
             "default" if initial.is_empty() => {
                 let welcome = !crate::active::directory()?.join(WELCOMED).exists();
-                return Ok(json!({"empty":true,"welcome":welcome}));
+                let empty = json!({"empty":true,"welcome":welcome});
+                // Go on where the user stopped. Only the first start asks.
+                let Some((file, sheet)) = crate::active::last().filter(|_| !welcome) else {
+                    return Ok(empty);
+                };
+                return Ok(reopen(&file, sheet, p).unwrap_or_else(|e| {
+                    let mut empty = empty;
+                    empty["message"] = json!(format!(
+                        "Your last project {} could not be opened. {e:#}",
+                        file.display()
+                    ));
+                    empty
+                }));
             }
             "default" => initial.to_owned(),
             "upgrade" => p
@@ -303,6 +334,11 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
         crate::active::publish(&next, &scene["revision"])?;
         *p = Some(next);
         return Ok(scene);
+    }
+    if op == "view" {
+        let current = p.as_ref().context("Open a project first")?;
+        crate::active::save_view(current, &v["sheet"])?;
+        return Ok(json!({}));
     }
     // A window without a project shows the one an agent just made.
     if op == "requested" {
@@ -425,6 +461,11 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
     let project = p.as_ref().context("Open a project first")?;
     match op {
         "import_part" => project.import_part(&v),
+        "pin_types" => Ok(json!({"changed":project.pin_changes()?})),
+        "placement" => project.placement(),
+        "imported_parts" => project.imported_parts(),
+        "edit_part" => project.edit_part(&v),
+        "delete_part" => project.delete_part(&v),
         "pick_part" => Ok(json!({"path":pick_part(v["kind"].as_str().unwrap_or_default())?})),
         "catalog" => project.catalog(&v, &Value::Null, true),
         "component" => circuitforge_core::board::value::preview(&v),
@@ -687,6 +728,12 @@ fn serve(
                     include_str!("../ui/steps.js"),
                     "\n",
                     include_str!("../ui/import.js"),
+                    "\n",
+                    include_str!("../ui/pins.js"),
+                    "\n",
+                    include_str!("../ui/footprint.js"),
+                    "\n",
+                    include_str!("../ui/advice.js"),
                     "\n",
                     include_str!("../ui/tutorial.js"),
                     "\n",

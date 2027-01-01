@@ -5,6 +5,9 @@ use crate::active::atomic;
 use board::catalog::{detail, resolve, scan};
 use std::{collections::BTreeSet, ops::Range};
 
+mod own;
+mod unzip;
+
 /// File formats that KiCad 9 and 10 write. Older ones are converted by KiCad.
 const SYMBOLS: &str = "20241209";
 const FOOTPRINTS: &str = "20241229";
@@ -469,18 +472,24 @@ impl Project {
 
 /// Read the user's files and compare the symbol with the footprint.
 fn read_part(v: &Value, dir: &Path) -> Result<(Part, Value)> {
+    let (v, zip) = &unzip::open(v, dir)?;
+    let (part, mut report) = read_files(v, dir)?;
+    report["zip"] = zip.clone();
+    Ok((part, report))
+}
+fn read_files(v: &Value, dir: &Path) -> Result<(Part, Value)> {
     let get = |key: &str| v[key].as_str().map(str::trim).unwrap_or_default();
     let symbol_path = file(
         get("symbol"),
         "KiCad symbol file (.kicad_sym)",
         &["kicad_sym", "lib"],
-        "Download the part for KiCad. A ZIP has to be unpacked first. For a file from another program use Import in KiCad's Symbol Editor and save it as .kicad_sym",
+        "Download the part for KiCad. For a file from another program use Import in KiCad's Symbol Editor and save it as .kicad_sym",
     )?;
     let footprint_path = file(
         get("footprint"),
         "KiCad footprint file (.kicad_mod)",
         &["kicad_mod"],
-        "Download the part for KiCad. A ZIP has to be unpacked first. For a file from another program use Import in KiCad's Footprint Editor and save it as .kicad_mod",
+        "Download the part for KiCad. For a file from another program use Import in KiCad's Footprint Editor and save it as .kicad_mod",
     )?;
     let (library, old_symbol) = symbol_file(&symbol_path, dir)?;
     let (mut fp, old_footprint) = footprint_file(&footprint_path, dir)?;
@@ -503,7 +512,11 @@ fn read_part(v: &Value, dir: &Path) -> Result<(Part, Value)> {
         s => s.to_owned(),
     };
     checked_name(&name)?;
-    let module = safe(&stem(&footprint_path));
+    // A changed part can keep the footprint name that the design refers to.
+    let module = match get("module") {
+        "" => safe(&stem(&footprint_path)),
+        name => name.to_owned(),
+    };
     checked_name(&module).context("The footprint file needs a plain file name")?;
     let mut notes = vec![];
     if old_symbol || old_footprint {
@@ -628,14 +641,14 @@ fn read_part(v: &Value, dir: &Path) -> Result<(Part, Value)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     const SYMBOL: &str = r#"(kicad_symbol_lib (version 20241209) (generator "t")
  (symbol "A/B 1" (property "Reference" "U")(property "Value" "a \"b\" (c")(property "Footprint" "")
   (symbol "A/B 1_1_1" (pin input line (name "IN")(number "1")) (pin input line (name "OUT")(number "2")))))"#;
-    const MODULE: &str = r#"(footprint "Old:Name" (version 20241229) (layer "F.Cu")
+    pub(super) const MODULE: &str = r#"(footprint "Old:Name" (version 20241229) (layer "F.Cu")
  (property "Reference" "REF**")(pad "1" smd rect (at -1 0) (size 0.8 1))(pad "2" smd rect (at 1 0) (size 0.8 1)))"#;
-    fn project() -> Result<(tempfile::TempDir, Project, Value)> {
+    pub(super) fn project() -> Result<(tempfile::TempDir, Project, Value)> {
         let t = tempfile::tempdir()?;
         let root = t.path().join("Demo");
         fs::create_dir(&root)?;

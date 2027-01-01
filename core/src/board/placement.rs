@@ -1,4 +1,6 @@
+mod advice;
 use super::*;
+pub use advice::{noise_review, placement_advice};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]

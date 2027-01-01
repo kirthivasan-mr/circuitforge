@@ -380,7 +380,9 @@ pub(super) fn review(
     if let Some(note) = newer_kicad(&report["kicad_version"]) {
         validation["notice"] = json!(note);
     }
-    validation["advisories"] = json!(board::electrical_review(text)?);
+    let mut advice = board::electrical_review(text)?;
+    advice.extend(board::noise_review(text)?.into_iter().take(10));
+    validation["advisories"] = json!(advice);
     validation["fab_profile"] = active(settings, model)?;
     let key = |v: &Value| {
         let mut v = v.clone();

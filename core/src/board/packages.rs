@@ -155,15 +155,25 @@ fn body(fp: &Node) -> Option<[f64; 2]> {
     });
     (size[0] > 0. && size[1] > 0.).then_some(size)
 }
+/// Check a package against its symbol. `any` also takes one outside the symbol's
+/// footprint filters, which the user has chosen. Its pads must still match.
+pub fn verify_as(def: &Value, id: &str, src: &str, any: bool) -> Result<Value> {
+    let usual = candidate(def, id);
+    ensure!(
+        any || usual,
+        "package {id} is outside the symbol's footprint filters. If the user wants this package, send any_package:true with the symbol"
+    );
+    let mut info = validate(def, id, &root(src)?)?;
+    if !usual {
+        info["outside_filters"] = json!(true);
+    }
+    Ok(info)
+}
 pub fn verify(def: &Value, id: &str, src: &str) -> Result<Value> {
-    let fp = root(src)?;
-    validate(def, id, &fp)
+    verify_as(def, id, src, false)
 }
 pub(super) fn validate(def: &Value, id: &str, fp: &Node) -> Result<Value> {
-    ensure!(
-        candidate(def, id),
-        "package {id} is outside the symbol's footprint filters"
-    );
+    ensure!(def["power"] != true, "a power symbol has no package");
     ensure!(
         fp.tag() == "footprint"
             && Some(fp.arg(1)) == id.split_once(':').map(|p| p.1)

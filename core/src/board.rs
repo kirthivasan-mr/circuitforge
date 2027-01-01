@@ -304,7 +304,7 @@ mod sync;
 pub use sync::synchronize;
 pub mod packages;
 mod placement;
-pub use placement::{BoardSize, Placement, resize, size_review};
+pub use placement::{BoardSize, Placement, noise_review, placement_advice, resize, size_review};
 mod polarity;
 pub use edit::{Route, Via, edit_pcb};
 pub use layout::{

@@ -257,6 +257,7 @@ pub(super) fn draw(
                         .unwrap_or_default();
                     boxes.push(room);
                     out.symbols.push(SymbolEdit {
+                        any_package: false,
                         id: None,
                         lib: id.to_string(),
                         reference,

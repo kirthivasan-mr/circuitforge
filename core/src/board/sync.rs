@@ -28,7 +28,6 @@ fn symbol(path: &str) -> &str {
 fn protected(board: &Node, f: &Node) -> bool {
     locked(f)
         || has_outline(f)
-        || f.field("layer") != "F.Cu"
         || f.field("uuid").is_empty()
         || f.kids
             .iter()
@@ -65,6 +64,20 @@ fn pad_nets<'a>(f: &Node<'a>) -> Result<BTreeMap<(&'a str, usize), &'a str>> {
     }
     Ok(out)
 }
+/// Pads whose pin has another electrical type now, with the place of the old one.
+/// KiCad adds a mark such as +no_connect, which is not part of the type.
+fn new_types<'a>(old: &Node, new: &Node<'a>) -> Vec<(Range<usize>, &'a str)> {
+    let wanted = slots(new);
+    slots(old)
+        .into_iter()
+        .filter_map(|(slot, pad)| {
+            let now = pad.all("pintype").next()?;
+            let kind = wanted.iter().find(|(s, _)| *s == slot)?.1.field("pintype");
+            let same = now.arg(1).split('+').next() == kind.split('+').next();
+            (!same && !kind.is_empty()).then(|| now.kids.get(1).map(|k| (k.r.clone(), kind)))?
+        })
+        .collect()
+}
 fn summary(f: &Node) -> Value {
     let properties = value::FIELDS
         .iter()
@@ -91,13 +104,14 @@ pub fn synchronize(
     generated: &str,
     remove: &BTreeSet<String>,
 ) -> Result<(String, Value)> {
-    merge(pcb, generated, remove, true)
+    merge(pcb, generated, remove, &BTreeSet::new(), true)
 }
 /// `linked_only` refuses a board without any footprint that belongs to the schematic.
 pub(super) fn merge(
     pcb: &str,
     generated: &str,
     remove: &BTreeSet<String>,
+    refresh: &BTreeSet<String>,
     linked_only: bool,
 ) -> Result<(String, Value)> {
     let board = root(pcb)?;
@@ -127,6 +141,17 @@ pub(super) fn merge(
         !linked_only || !old.is_empty(),
         "no linked footprints on this board"
     );
+    // A part on the back gets its new footprint from the back as well.
+    let back: Vec<String> = root(generated)?
+        .all("footprint")
+        .filter(|f| {
+            let prior = path(f).ok().and_then(|id| old.get(id));
+            prior.is_some_and(|p| p.field("layer") == "B.Cu" && f.field("layer") == "F.Cu")
+        })
+        .map(|f| f.field("uuid").to_owned())
+        .collect();
+    let back: Vec<&str> = back.iter().map(String::as_str).collect();
+    let generated = &flip::flip(generated, &back)?;
     let donor = root(generated)?;
     let mut poses = vec![];
     let mut linked = 0;
@@ -141,8 +166,9 @@ pub(super) fn merge(
             let Ok((xy, turns)) = pose(existing) else {
                 continue;
             };
-            if (xy, turns) != pose(f)? {
-                poses.push((f.field("uuid"), xy, turns))
+            let (at, now) = pose(f)?;
+            if (xy, turns) != (at, now) {
+                poses.push((f.field("uuid"), xy, (turns + 4 - now) % 4))
             }
         } else {
             ensure!(
@@ -185,6 +211,10 @@ pub(super) fn merge(
         let id = path(f)?;
         let reference = property(f, "Reference").context("missing reference")?;
         let prior = old.remove(id);
+        let redraw = prior.is_some_and(|p| refresh.contains(p.arg(1)));
+        if !refresh.is_empty() && !redraw {
+            continue;
+        }
         let before = prior.map(summary);
         let after = summary(f);
         let desired = pad_nets(f)?;
@@ -193,9 +223,13 @@ pub(super) fn merge(
         } else {
             true
         };
-        if before.as_ref() == Some(&after) && !nets_changed {
+        let types = prior
+            .filter(|prev| prev.arg(1) == f.arg(1) && !redraw && !protected(&board, prev))
+            .map_or(vec![], |prev| new_types(prev, f));
+        if before.as_ref() == Some(&after) && !nets_changed && types.is_empty() && !redraw {
             continue;
         }
+        let types_changed = !types.is_empty();
         let mut local = vec![];
         let local_range = |r: Range<usize>| r.start - f.r.start..r.end - f.r.start;
         for (_, pad) in slots(f) {
@@ -211,13 +245,15 @@ pub(super) fn merge(
             }
         }
         let action = if let Some(prev) = prior {
-            ensure!(!protected(&board, prev), "protected footprint {reference}");
-            let old_pads = pad_nets(prev)?;
             ensure!(
-                old_pads.keys().eq(desired.keys()),
-                "incompatible pad numbers for {reference}"
+                !protected(&board, prev),
+                "{reference} is a protected footprint: it is locked, in a group or part of the board edge. Unlock or ungroup it in KiCad first"
             );
-            if prev.arg(1) == f.arg(1) {
+            if prev.arg(1) == f.arg(1) && !redraw {
+                ensure!(
+                    pad_nets(prev)?.keys().eq(desired.keys()),
+                    "incompatible pad numbers for {reference}"
+                );
                 // A field-only edit must also preserve any custom pad or silkscreen geometry.
                 for key in std::iter::once("Value").chain(value::FIELDS) {
                     let Some(next) = f.all("property").find(|p| p.arg(1) == key) else {
@@ -234,6 +270,9 @@ pub(super) fn merge(
                         let end = prev.r.end - 1;
                         patches.push((end..end, format!(" {}", next.s)))
                     }
+                }
+                for (at, kind) in types {
+                    patches.push((at, json!(kind).to_string()));
                 }
                 if nets_changed {
                     let generated = slots(f);
@@ -256,16 +295,17 @@ pub(super) fn merge(
                     }
                 }
             } else {
-                ensure!(pose(prev)? == pose(f)?, "package pose changed");
+                let same = pose(prev).with_context(|| {
+                    format!("{reference} stands at an odd angle. Turn it to 0, 90, 180 or 270 degrees before you change its footprint")
+                })? == pose(f)?;
+                ensure!(same, "package pose changed");
                 let previous = slots(prev);
                 let mut pairs = vec![(f, prev)];
                 for (slot, new) in slots(f) {
-                    let original = previous
-                        .iter()
-                        .find(|(s, _)| *s == slot)
-                        .context("missing original pad")?
-                        .1;
-                    pairs.push((new, original));
+                    // Another package can have more or fewer pads for one pin.
+                    if let Some((_, original)) = previous.iter().find(|(s, _)| *s == slot) {
+                        pairs.push((new, original));
+                    }
                 }
                 for (new, original) in pairs {
                     let uid = original
@@ -282,7 +322,7 @@ pub(super) fn merge(
             extra.push_str(&edit::apply(f.s, local)?);
             "add"
         };
-        diff.push(json!({"action":action,"symbol_id":symbol(id),"reference":reference,"before":before,"after":after,"nets_changed":nets_changed,"xy_nm":pose(f)?.0,"rotation":u16::from(pose(f)?.1)*90}));
+        diff.push(json!({"action":action,"symbol_id":symbol(id),"reference":reference,"before":before,"after":after,"nets_changed":nets_changed,"pin_types_changed":types_changed,"footprint_changed":prior.is_some_and(|p| redraw || p.arg(1) != f.arg(1)),"xy_nm":pose(f)?.0,"rotation":u16::from(pose(f)?.1)*90}));
     }
     for (id, prev) in old {
         if !remove.contains(symbol(id)) {

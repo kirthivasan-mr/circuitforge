@@ -250,7 +250,21 @@ impl Project {
         let done = count(&mut state, revision, now()?, restart);
         self.save_review(&state)?;
 
-        let (mut todo, notes) = sort_findings(v);
+        let (mut todo, mut notes) = sort_findings(v);
+        // A wrong type can hide a real fault from ERC, so each change is named.
+        for p in self.pin_changes().unwrap_or_default() {
+            let text = |k: &str| p[k].as_str().unwrap_or_default().to_owned();
+            let parts: Vec<_> = p["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            notes.push(json!({"kind":"pin_type_changed","pin_type":p,"message":format!(
+                "Pin {} ({}) of {} is {} here and {} in the library {}. ERC uses the type from this project. Check it against the datasheet.",
+                text("pin"), text("name"), parts.join(", "), text("type"), text("library_type"), text("symbol")
+            )}));
+        }
         let sheets = self.saved_datasheets(revision, &state.loads)?;
         todo.extend(sheets["findings"].as_array().cloned().unwrap_or_default());
         let total = todo.len();

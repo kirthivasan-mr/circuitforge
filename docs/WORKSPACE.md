@@ -1,4 +1,4 @@
-# CircuitForge 0.4.11
+# CircuitForge 0.4.12
 
 See the [README](../README.md) for installation and connecting agents. Sections with a date describe the feature as it was added.
 
@@ -11,6 +11,8 @@ See the [README](../README.md) for installation and connecting agents. Sections 
 ## Introduction
 
 The first start shows three pages: how a change is checked and saved, how agents connect through MCP, and what to ask an agent first. You can connect agents on the second page. **Skip** leads to the project chooser. To see it again, choose **How CircuitForge works** in the project chooser or the command palette. The file `%LOCALAPPDATA%\CircuitForge\welcome-seen` marks that it was shown.
+
+After that, CircuitForge opens your last project on the board or sheet you left. If the project was moved or deleted, or is open in another CircuitForge window, the project chooser appears instead. Choose **Open project** at any time to switch.
 
 ## Commands and shortcuts
 
@@ -132,7 +134,7 @@ A draft with more copper layers than the saved board is blocked with the finding
 
 - **One symbol for each rail.** `sheets[].rails:[{"pins":["U1.VDD","U1.VBAT"],"power":"power:+3V3"}]` draws one wire along pins in a row, with one power symbol. `label` instead of `power` does it for any other net. `validation.repeated_power` names rows of separate symbols and has the edit that replaces them.
 - **Titled blocks.** `sheets[].groups:[{"title":"MCU Reset","parts":["SW1","R3","C7"]}]` draws a blue frame with its title. The same title moves the frame, an empty list removes it, and a frame grows when something is added to its parts.
-- **Text.** Reference and value of new symbols move to a free place. `validation.crowded_text` lists what still overlaps. On the board, references move clear of parts, pads and other text: `validation.silk_text`.
+- **Text.** Reference and value of new symbols move to a free place. `validation.crowded_text` lists what still overlaps. On the board, references, values and other printed fields move clear of parts, pads, silkscreen lines and other text, also for parts without a courtyard: `validation.silk_text`. Fixed lines of a footprint stay, such as the outline of a connector at the board edge.
 
 ### Follow the datasheet
 
@@ -339,12 +341,50 @@ Point `KICAD10_SYMBOL_DIR` at the directory containing .kicad_sym files and `KIC
 
 ## Import a part that KiCad lacks
 
-1. Download the part for KiCad from the manufacturer or a part site. Unpack the ZIP.
-2. Open **Library → Import part**. Choose the symbol file and the footprint file, and a 3D model if you have one.
+1. Download the part for KiCad from the manufacturer or a part site.
+2. Open **Library → Import part** and choose the downloaded ZIP. Or choose the symbol file, the footprint file and a 3D model one by one. When the ZIP has several footprints of the part, a list lets you pick one. The plain name is usually the normal one, `-L` has less and `-M` more solder around the pads.
 3. Compare the pin names with the datasheet. The table shows a pad for each pin, with mismatches first. **Import** stays off until the numbers match.
 4. Click **Import**. The **Project** tab opens on the part, ready for **Place on schematic**.
 
 CircuitForge copies the files into the project folder, links the symbol to its footprint and adds the library table rows. Your own files stay as they are, and unsaved edits are kept. A library name that is already in use is refused, so nothing is overwritten. KiCad converts older formats (`.lib` and old `.kicad_mod`). A footprint without a courtyard gets one around its pads. Files from other programs have to be converted in KiCad first.
+
+### Change or delete an imported part
+
+Open **Library → Project** and select the part.
+
+- **Edit files…** replaces the symbol, the footprint or the 3D model. Choose only the files you want to change. A new 3D model is also set for parts that are already on the board. Each field also takes a ZIP.
+- A new footprint is also drawn on the board, in the same place. Tracks stay as they are, so run **Design checks** afterwards.
+- A symbol that is on a sheet is not replaced, because its pins would no longer fit the wires. Delete the part from the design first, or import the new files under another name.
+- **Delete part…** works when nothing uses the part, including your unsaved draft.
+
+The old files move to `.circuitforge/removed` in the project folder. Only parts that CircuitForge imported have these buttons.
+
+## Replace a footprint
+
+Select a part on the board or the schematic and click its **Footprint** in the inspector.
+
+1. The list shows footprints whose pad numbers match the symbol. Tick **Search all installed footprints** to look beyond the symbol's usual list. Only the numbers are compared there, so check the pin order in the datasheet.
+2. Click **Replace footprint**. **Linked PCB changes** opens with the result. The part keeps its place, side, turn and nets.
+3. Save, then look at the tracks at the new pads. They are not moved.
+
+Save or discard other board edits first. A locked or grouped part has to be unlocked in KiCad, and a part at an odd angle has to be turned to 0, 90, 180 or 270 degrees.
+
+## Placement advice
+
+Run **Placement advice…** from the command list. It sorts the parts of the saved board into connectors, power, noisy and sensitive ones, and lists noisy parts that are too close to sensitive ones. The review lists the same pairs.
+
+On a board without tracks it also suggests free places for those parts and for decoupling capacitors that are far from their chip. **Move parts** makes that one draft edit. Connectors, locked parts and parts at the board edge stay. The groups are a guess from names, pin names and nets, so give nets clear names such as `ADC_IN` or `SW`.
+
+## Pin types
+
+ERC compares the electrical type of connected pins, such as Output or Power input. When a library gives a pin the wrong type, select the part on the schematic and choose **Pin types…** in the inspector.
+
+- A change holds for all parts with the same symbol in this project. The library is not changed.
+- It is an unsaved edit like any other: Undo takes it back, and **Save project** runs ERC with the new type.
+- The last column shows the type in the library. Click it to go back.
+- Use **Update PCB** afterwards, so that the board has the new type too.
+
+Check the datasheet first, because a wrong type can hide a real error. The final review names every pin that differs from its library. Agents use `pin_types: [{pin:"U1.3", type:"passive"}]` in a sheet edit.
 
 ## Verified packages (17 December development build)
 

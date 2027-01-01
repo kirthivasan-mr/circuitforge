@@ -5,8 +5,10 @@ use std::collections::HashSet;
 mod arrange;
 mod dress;
 mod neat;
+mod pins;
 mod rails;
 pub use neat::{Group, crowded_text, grouping};
+pub use pins::{PinType, changed_types, placed_symbols};
 pub use rails::{Rail, repeated_power};
 const LIB: &str = include_str!("library.kicad_sym");
 pub(super) fn prop<'a>(n: &Node<'a>, key: &str) -> &'a str {
@@ -79,13 +81,17 @@ pub(super) fn definition(n: &Node) -> Value {
         .map(|p| xy(p, "at"));
     json!({"lib":n.arg(1),"description":prop(n,"Description"),"keywords":prop(n,"ki_keywords"),"ki_fp_filters":prop(n,"ki_fp_filters"),"footprint":prop(n,"Footprint"),"power":n.all("power").next().is_some(),"prefix":catalog::prefix(prop(n,"Reference")),"value":prop(n,"Value"),"art":art,"pins":pins,"show_pin_names":!pin_names.is_some_and(hidden_display),"show_pin_numbers":!pin_numbers.is_some_and(hidden_display),"pin_name_offset":pin_names.and_then(|p| p.all("offset").next()).map_or(0.508, |p| num(p.arg(1))),"value_position":value_position})
 }
-// Old projects cached the same geometry with unnamed passive pins.
+// Old projects cached the same geometry with unnamed passive pins. The electrical
+// type of a pin may be changed in a project.
 fn compatible(existing: &Node, def: &Node) -> bool {
     let mut old = definition(existing);
     let current = definition(def);
     for (i, pin) in old["pins"].as_array_mut().unwrap().iter_mut().enumerate() {
         if pin["name"] == "~" && def.arg(1).starts_with("CircuitForge:") {
             pin["name"] = current["pins"][i]["name"].clone();
+        }
+        if !current["pins"][i].is_null() {
+            pin["electrical_type"] = current["pins"][i]["electrical_type"].clone();
         }
     }
     old == current
@@ -520,6 +526,9 @@ pub struct SheetEdit {
     /// One wire with one power symbol or label for a row of pins.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rails: Vec<Rail>,
+    /// Another electrical type for pins, such as {pin: "U1.3", type: "passive"}.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pin_types: Vec<PinType>,
     /// Titled frames around the parts of one function.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<Group>,
@@ -548,6 +557,9 @@ pub struct SymbolEdit {
     #[serde(default)]
     pub symbol_unit: Option<usize>,
     pub footprint: Option<String>,
+    /// The user chose a package outside the symbol's footprint filters.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_package: bool,
     #[serde(default)]
     pub alternates: std::collections::BTreeMap<String, String>,
     pub value: Option<String>,
@@ -626,6 +638,18 @@ pub fn edit(
 }
 /// `path` is where new symbols of this sheet belong, "/root" or "/root/sheet".
 pub fn edit_with(
+    s: &str,
+    op: &SheetEdit,
+    project: &str,
+    path: Option<&str>,
+    uuid: impl FnMut() -> Result<String>,
+    external: &std::collections::BTreeMap<String, String>,
+    load: impl Fn(&str) -> Result<String>,
+) -> Result<String> {
+    let out = draw(s, op, project, path, uuid, external, load)?;
+    pins::set_types(&out, &op.pin_types)
+}
+fn draw(
     s: &str,
     op: &SheetEdit,
     project: &str,
@@ -858,7 +882,9 @@ pub fn part_mistakes(
         let Some(node) = node else { continue };
         if let Some(name) = &a.footprint {
             let def = definition(node);
-            if let Err(e) = load(name).and_then(|src| packages::verify(&def, name, &src)) {
+            if let Err(e) =
+                load(name).and_then(|src| packages::verify_as(&def, name, &src, a.any_package))
+            {
                 let mut text = format!("{} package {name}: {e:#}", a.reference);
                 let fit = fitting(&def, name);
                 if !fit.is_empty() {
@@ -972,7 +998,7 @@ fn write(
                         .context("unknown cached symbol")?,
                 )
             };
-            packages::verify(&def, name, &load(name)?)
+            packages::verify_as(&def, name, &load(name)?, a.any_package)
                 .with_context(|| format!("{} package {}", a.reference, name))?;
         }
         let xy = point(a.xy)?;

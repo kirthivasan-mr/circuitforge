@@ -206,6 +206,7 @@ pub(super) fn dress(
                     .find(|r| used.insert(r.clone()))
                     .unwrap_or_default();
                 plan.symbols.push(SymbolEdit {
+                    any_package: false,
                     id: None,
                     lib: id,
                     reference,

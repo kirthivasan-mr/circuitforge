@@ -90,7 +90,8 @@ try:
 
         # The user's own save works the same way: a wire is missing.
         # The view is read only until 20 seconds after the last agent call.
-        until(page, "!busy && !following && !(lastEvent && fresh(lastEvent))")
+        # Before the first answer about the agent its last call is not known yet.
+        until(page, "feedAt && !busy && !following && !(lastEvent && fresh(lastEvent))")
         page.click("#schematic")
         page.evaluate("wire = sheet.wires[0]; symbol = null; inspect(); paint()")
         page.keyboard.press("Delete")

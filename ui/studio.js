@@ -12,13 +12,15 @@ let sch = false,
   placing,
   line,
   pointer,
-  baseline;
+  baseline,
+  pinTypes = {}; // Unsaved electrical types by symbol name and pin number.
 const nm = (n) => Math.round(n * 1e6),
   toNM = (pt) => pt.map(nm);
 const norm = (a) => ((a % 360) + 360) % 360;
 const same = (a, b) => a.every((x, i) => nm(x) === nm(b[i]));
 const byRef = (a, b) => a.ref.localeCompare(b.ref, 'en', { numeric: true });
 const defFor = (p) => sheet.defs.get(p.lib);
+const pinType = (lib, k) => pinTypes[lib]?.[k.number] || k.electrical_type;
 function initStudio(file, keep) {
   generated = starter = null;
   sch = false;
@@ -27,6 +29,7 @@ function initStudio(file, keep) {
   copper = noCopper();
   picked = new Set();
   group = new Set();
+  pinTypes = {};
   pointer = null;
   docs = model.schematics
     .map(({ file, root, contents: d }) => ({
@@ -54,6 +57,7 @@ function snapshot() {
     pcb: edits().map((p) => [p.id, p.x, p.y, p.turns]),
     routes: [...routes],
     copper,
+    pinTypes,
     docs: docs.map((d) => ({
       symbols: d.symbols.map((p) => ({ ...p })),
       wires: [...d.wires],
@@ -89,6 +93,7 @@ function restore(state) {
   // Drafts saved by older versions have no copper edits or route IDs.
   routes = state.routes.map((r) => (r.id ? r : { ...r, id: crypto.randomUUID() }));
   copper = state.copper || noCopper();
+  pinTypes = state.pinTypes || {};
   picked = new Set(pickedItems().map((g) => g.id));
   docs.forEach((d, i) => {
     d.symbols = state.docs[i].symbols.map((p) => ({ ...p }));
@@ -120,14 +125,21 @@ function sheetChanges() {
         value: p.value,
         properties: p.properties,
         footprint: (p.fresh ? p.packageSelected : p.footprint !== old.get(p.id)?.footprint) ? p.footprint : undefined,
+        any_package: p.anyPackage || undefined,
         symbol_unit: p.fresh ? p.unit : undefined,
         alternates: p.fresh ? p.alternates : undefined,
       }));
     // New wires go to the Rust planner as paths: it splits saved wires and
     // adds junctions on staging, the same way it does for cf_draft.
     const paths = d.wires.filter((w) => w.fresh).map((w) => w.points.map(toNM));
-    return symbols.length || paths.length || remove.length
-      ? [{ file: d.file, symbols, paths, remove }]
+    const pin_types = Object.entries(pinTypes).flatMap(([lib, types]) => {
+      const part = d.symbols.find((p) => p.lib === lib);
+      return !part ? [] : Object.entries(types)
+        .filter(([number, type]) => d.defs.get(lib)?.pins.some((k) => k.number === number && k.electrical_type !== type))
+        .map(([number, type]) => ({ pin: part.ref + '.' + number, type }));
+    });
+    return symbols.length || paths.length || remove.length || pin_types.length
+      ? [{ file: d.file, symbols, paths, remove, pin_types }]
       : [];
   });
 }
@@ -137,7 +149,7 @@ function pendingCount() {
     edits().length +
     routes.length +
     copperCount() +
-    sheetChanges().reduce((n, d) => n + d.symbols.length + d.paths.length + d.remove.length, 0)
+    sheetChanges().reduce((n, d) => n + d.symbols.length + d.paths.length + d.remove.length + d.pin_types.length, 0)
   );
 }
 function routeData(g) {
@@ -201,6 +213,7 @@ function listChanges(row) {
           p.angle +
           '°',
       ).onclick = jump;
+    for (const t of d.pin_types) row(t.pin, 'Pin type ' + pinTypeName(t.type)).onclick = jump;
     if (d.paths.length || d.remove.length) {
       const joints = junctionsFor(docs.find((x) => x.file === d.file) || sheet).length;
       row(
@@ -430,6 +443,17 @@ function setView(on, target = sheet) {
   renderList();
   inspect();
   paint();
+  saveView();
+}
+// The next start shows the same project and sheet again.
+let savedView = '';
+function saveView() {
+  if (!model || following) return;
+  const view = sch ? sheet.file : null,
+    key = model.path + '|' + view;
+  if (key === savedView) return;
+  savedView = key;
+  api('view', { sheet: view }).catch(() => (savedView = ''));
 }
 $('pcb').onclick = () => setView(false);
 $('schematic').onclick = () => setView(true);
@@ -530,12 +554,23 @@ function inspectSymbol() {
   $('y').value = p?.xy[1] ?? '';
   if (p) {
     info.append(el('span', p.angle + '°', 'side'), el('h2', p.ref), el('small', p.lib));
+    if (!p.ref.startsWith('#')) info.append(footprintButton(p.footprint));
     const pins = pinsOf(p),
       box = el('div', '', 'pads');
-    $('pins').append(el('div', 'Pins  ·  ' + pins.length, 'cap'), box);
+    const cap = el('div', 'Pins  ·  ' + pins.length, 'cap');
+    if (pins.length && !p.ref.startsWith('#')) {
+      const types = el('button', 'Pin types…');
+      types.id = 'editPinTypes';
+      types.title = 'See and change the electrical type of each pin';
+      types.onclick = () => inspectPins().catch(fail);
+      cap.append(types);
+    }
+    $('pins').append(cap, box);
     for (const pin of pins) {
       const b = el('button', 'Pin ' + pin.number, 'row');
       b.append(el('small', pin.name === '~' ? pin.xy.join(', ') : pin.name));
+      const other = pin.alternates?.find((a) => a.name === p.alternates?.[pin.number]);
+      b.title = pinTypeName(other ? other.electrical_type : pinType(p.lib, pin)) + ' pin. Click to start a wire.';
       b.onclick = () => {
         if (!busy) {
           startLine();
@@ -568,6 +603,15 @@ function inspectSymbol() {
     }
   }
   controls();
+}
+function footprintButton(name) {
+  const row = el('div', '', 'kv footprint'),
+    b = el('button', name ? libName(name) : 'Choose…');
+  b.id = 'changeFootprint';
+  b.title = (name ? name + '. ' : '') + 'Click to replace the footprint';
+  b.onclick = changeFootprint;
+  row.append(el('span', 'Footprint'), b);
+  return row;
 }
 function moveSymbol(to) {
   if (groupSize() && symbol) return shiftGroup(to.map((v, i) => v - symbol.xy[i]));
@@ -1328,7 +1372,7 @@ async function browse(offset = 0) {
   $('valueKind').disabled = $('pinCount').disabled = boardOnly || packages;
   $('prevParts').disabled = $('nextParts').disabled = true;
   $('matchCount').textContent = 'Searching...';
-  let items, total;
+  let items, total, imported = [];
   try {
     if (boardOnly) {
       const list = parts.filter(p => [p.library,p.ref,p.value].join(' ').toLowerCase().includes(q.toLowerCase()));
@@ -1343,6 +1387,8 @@ async function browse(offset = 0) {
       total = data.total;
       items = packages ? data.footprints.map(lib => ({lib})) : data.symbols;
       if (source === 'project') {
+        imported = (await api('imported_parts')).parts;
+        if (ticket !== libraryRequest) return;
         for (const p of items) {
           p.doc = docs.find(d => d.symbols.some(s => s.lib === p.lib));
           const instance = p.doc?.symbols.find(s => s.lib === p.lib);
@@ -1513,6 +1559,7 @@ async function browse(offset = 0) {
       };
       detail.append(button,options);
       if (p.source === 'kicad') detail.append(pinInfo);
+      if (imported.includes(name.split(':')[0])) detail.append(importedActions(name));
     };
   }
   if (box.firstChild) box.firstChild.click();

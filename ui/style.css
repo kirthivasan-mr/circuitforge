@@ -1949,6 +1949,7 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
 #importDlg { width: min(560px, 94vw); }
 #importForm { display: block; }
 #importForm .importRow { display: grid; grid-template-columns: 130px 1fr auto; gap: 8px; align-items: center; margin: 8px 0; }
+#importForm .importRow[hidden] { display: none; }
 #importForm .importRow button { width: auto; margin: 0; }
 #importForm input,
 #importReport select { min-width: 0; padding: 6px 8px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
@@ -1956,6 +1957,10 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
 #importReport p { margin: 8px 0; }
 #importReport p.bad { color: var(--danger); }
 #importReport p.good { color: var(--good); }
+.importedActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.importedActions button { width: auto; margin: 0; }
+.importedActions p { flex-basis: 100%; margin: 0; }
+.importedActions p.bad { color: var(--danger); }
 .importPins { max-height: 200px; overflow: auto; border: 1px solid var(--line-soft); border-radius: 6px; }
 .importPins table { width: 100%; border-collapse: collapse; }
 .importPins th,
@@ -1963,6 +1968,31 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
 .importPins th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 500; }
 
 /* End of import part */
+
+/* Pin inspector */
+#pinDlg { width: min(640px, 94vw); }
+#pinFilter { width: 100%; margin: 4px 0 8px; padding: 6px 8px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
+#pinDlg .importPins { max-height: min(420px, 50vh); }
+#pinDlg select { width: 100%; padding: 4px 6px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
+#pinDlg td button { width: auto; height: auto; margin: 0; padding: 2px 4px; color: var(--accent-text); background: none; border: 0; }
+#pinDlg td button:disabled { color: var(--muted); opacity: 1; }
+#pinDlg tr.changed td:first-child { box-shadow: inset 3px 0 var(--accent-text); }
+#pinStatus { color: var(--muted); }
+
+/* End of pin inspector */
+
+/* Replace a footprint */
+.kv.footprint button { width: auto; height: auto; min-width: 0; margin: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent-text); background: none; border: 0; }
+#footprintDlg { width: min(640px, 94vw); }
+#footprintFilter { width: 100%; margin: 4px 0 8px; padding: 6px 8px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 4px; }
+#footprintDlg label { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.footprintList { height: min(320px, 40vh); overflow: auto; border: 1px solid var(--line-soft); border-radius: 6px; }
+.footprintList .row { width: 100%; margin: 0; }
+.footprintList .row[aria-selected="true"] { background: var(--field); box-shadow: inset 3px 0 var(--accent-text); }
+#footprintNote { min-height: 3em; color: var(--muted); }
+/* End of replace a footprint */
+#adviceDlg { width: min(620px, 94vw); }
+#adviceDlg .adviceList { max-height: 44vh; overflow: auto; }
 
 /* Tutorial and examples */
 #exampleList {

@@ -14,6 +14,10 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## 0.4.12 | 1 January 2027
+
+Second user's feedback, items G1 to G8 in [FIX-LIMITS.md](FIX-LIMITS.md): edit and delete imported parts, replace footprints, ZIP import, pin types, placement advice, tidy silkscreen and the last project. The files are named in the list below. Package from a clean checkout: `tests/package.py` takes every file in `samples/`, also KiCad's local `.history` folders.
+
 ## Update button | 27 December 2026
 
 `src/update.rs` asks for the latest release of `kirthivasan-mr/circuitforge`. The header button `#updateApp` stays hidden unless its version is higher than the one in `Cargo.toml`.
@@ -32,8 +36,13 @@ OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE
 - **Sheet.** `core/src/board/page.rs` keeps schematics inside their frame (`keep_on_sheet`) and boards in the middle (`start_centred`, `centre_board`). New boards start at 60 mm. `samples/Blank` still starts at 10 mm, and `is_template` knows both. ERC findings hold positions, so only a sheet that was empty is moved.
 - **Saving.** `validation.can_save` decides whether a commit is accepted, `validation.allowed` still means no new errors. A ticket keeps `validation.state` with the error counts, and `Project::saved_state` reads it back for the last save. `manufacture` runs its own full checks and does not rely on either.
 - **File changes.** `Project::state` returns the revision of all files and a digest of the design files. The editor asks every two seconds (`syncDisk`). If only other files changed it takes over the revision, otherwise it reloads or asks. Autosaved drafts compare the design digest. The 3D export takes no project lock.
-- **Editor.** `ui/group.js` has selection and group edits, `ui/import.js` the part import, `ui/steps.js` the agent steps and `ui/tutorial.js` the tutorial. All scripts join into one file, in the order of the list in `src/workspace.rs`. The CI script check has the same list.
-- **Part import.** `src/project/import.rs` prepares the files beside the project, then moves them in and adds the table rows. A failed step takes the earlier ones back.
+- **Editor.** `ui/group.js` has selection and group edits, `ui/import.js` the part import, edit and delete, `ui/pins.js` the pin inspector, `ui/steps.js` the agent steps and `ui/tutorial.js` the tutorial. All scripts join into one file, in the order of the list in `src/workspace.rs`. The CI script check has the same list.
+- **Part import.** `src/project/import.rs` prepares the files beside the project, then moves them in and adds the table rows. A failed step takes the earlier ones back. `src/project/import/own.rs` changes and deletes imported parts. It touches only libraries whose table rows say `Imported`.
+- **Replace a footprint.** `any_package` on a sheet symbol allows a package outside the symbol's filters. `sync::merge` puts a new package on the board with the old pose, side and UUIDs, and `refresh` draws changed library footprints again. UI in `ui/footprint.js`, test `tests/footprint_ui.py`.
+- **Placement advice.** `core/src/board/placement/advice.rs` sorts parts by net, pin and name, and searches free places. Review notes `noise_near`, `cf_inspect` query `placement`, UI in `ui/advice.js`.
+- **ZIP import.** `src/project/import/unzip.rs` reads only KiCad and 3D files and writes them under plain names. It uses `miniz_oxide`.
+- **Pin types.** `core/src/board/schematic/pins.rs` changes the type in the `lib_symbols` copy of the sheet. `compatible` ignores the type, so more parts with that symbol can be placed. No list of changes is stored: `pin_changes` compares the sheets with the libraries.
+- **Last project.** `active::last` reads `active-project.json` and `last-view.json`. It returns nothing while another window holds the session lock.
 - **Agent steps.** `ui/steps.js` works them out from the feed alone. Feed events carry a `session` ID, which tells a new agent run from the old one. While a board check runs, the feed does not say whether it is placement or routing, so the strip shows the likely one until the result arrives.
 - **Examples.** `tests/build_examples.py` rebuilds `samples/Examples` through the MCP tools. A workspace started with `--serve` ends after five minutes without a request, so scripts must keep asking. The setup and both ZIPs include the examples and the tutorial.
 - **Open.** Net labels do not move with a group. If the user has unsaved edits from the moment a project opens and its feed is over 256 KB, the badge and the steps miss the newest events. The file dialogs behind **Browse** have no automatic test.
