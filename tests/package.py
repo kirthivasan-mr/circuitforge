@@ -32,6 +32,7 @@ for p in meta['packages']:
     for other in ('LICENSE-UNICODE','NOTICE'):
         if other in names:notices.append(names[other].read_text(encoding='utf8'))
 notices.append('webview2-com-sys 0.38.2 MIT (patched copy in vendor/webview2-com-sys: loads the WebView2 loader on demand)\nCopyright (c) Microsoft Corporation and webview2-rs contributors. Licensed under the MIT License (see the webview2-com crate notice above).')
+notices.append('tiny_http 0.12.0 MIT OR Apache-2.0 (patched copy in vendor/tiny_http: a new connection never waits for a busy thread)\n'+Path('vendor/tiny_http/LICENSE-MIT').read_text(encoding='utf8'))
 notices.append('Microsoft Edge WebView2 Loader (WebView2Loader.dll, embedded in the executable)\nCopyright (C) Microsoft Corporation. All rights reserved. Redistributed under the Microsoft Edge WebView2 SDK license (BSD 3-Clause): https://www.nuget.org/packages/Microsoft.Web.WebView2/')
 notices.append('three.js 0.180.0 MIT (embedded 3D viewer modules, ui/vendor/three)\n'+Path('ui/vendor/three/LICENSE').read_text(encoding='utf8'))
 Path('THIRD-PARTY.txt').write_text('\n\n'.join(notices),encoding='utf8')

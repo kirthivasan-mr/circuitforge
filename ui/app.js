@@ -723,6 +723,8 @@ function center(x, y, scale = Math.max(S, fitScale * 3)) {
 }
 function fit() {
   if (!bounds) return;
+  // A project can be ready before the observer below has run for the first time.
+  if (!W) measure();
   fitScale = 0.87 * Math.min(W / bounds.w, H / bounds.h);
   center(bounds.cx, bounds.cy, fitScale);
 }
@@ -734,7 +736,7 @@ function zoom(k, x = W / 2, y = H / 2) {
   S = s;
   paint();
 }
-new ResizeObserver(() => {
+function measure() {
   let w = canvas.clientWidth,
     h = canvas.clientHeight,
     dpr = devicePixelRatio;
@@ -744,6 +746,9 @@ new ResizeObserver(() => {
   Y += (h - H) / 2;
   W = w;
   H = h;
+}
+new ResizeObserver(() => {
+  measure();
   if (S === fitScale) fit();
   paint();
 }).observe(canvas);

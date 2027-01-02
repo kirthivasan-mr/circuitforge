@@ -37,6 +37,8 @@ windows = { version = "0.61", features = [
 [patch.crates-io]
 # Loads WebView2Loader.dll on demand so the CLI never needs it.
 webview2-com-sys = { path = "vendor/webview2-com-sys" }
+# Answers every connection when a page opens several at once.
+tiny_http = { path = "vendor/tiny_http" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }

@@ -21,6 +21,7 @@ OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE
 - **Simulation** (L5): `core/src/board/sim.rs` recognises parts, writes the ngspice text with names of its own and judges the answer. `src/project/spice.rs` starts the program again as `--spice <ngspice.dll>` for each run, with a limit of 20 s, so a fault in the library never reaches the editor. Conditions are kept in the review state. `depends_on` marks values behind a pin of a part without a model. `ui/simulate.js` has the tab and the dialog.
 - **Workflow tests** (L3): `tests/run.py` runs them several at a time and lists those left out, with the reason. A new script has to go in one of its two lists. The CI job `workflows` installs KiCad and runs them in three parts.
 - **3D view without a graphics card.** The glide after a drag takes about 38 frames, which was 24 s on one core in software. `ui/viewer.js` turns it off after two frames slower than 120 ms. GitHub's machines have no graphics card, and `viewer` timed out there in the first CI run.
+- **Web server.** `vendor/tiny_http` is a copy of 0.12.0 with one changed line. The original could leave a connection of the page unanswered until another one closed, so a window sometimes never finished loading. Found by `simulate_ui` in the second CI run. Test: `every_connection_gets_a_thread` in `src/workspace.rs`.
 
 ## 0.4.12 | 1 January 2027
 
