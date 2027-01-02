@@ -238,7 +238,7 @@ pub(super) fn reserve(
     // Stamp exact clearance shapes into every plane for its searcher profile.
     for (k, it) in items.iter().enumerate() {
         if k % 256 == 0 {
-            ensure!(Instant::now() < deadline, "fixed copper timeout");
+            ensure!(!late(deadline), "fixed copper timeout");
         }
         let own = if it.net == WALL {
             d.classes.iter().map(|c| c.clearance).max().unwrap()

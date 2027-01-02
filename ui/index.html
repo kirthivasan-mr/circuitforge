@@ -111,6 +111,7 @@
             <option value="1">1 mm</option>
             <option value=".001">Free</option>
           </select>
+          <button id="routeAll" data-i="trace" title="Let CircuitForge route all open connections" disabled>Autoroute…</button>
           <div class="grow"></div>
           <button id="minus" data-i="minus" title="Zoom out"></button><span id="zoom">100%</span
           ><button id="plus" data-i="plus" title="Zoom in"></button
@@ -134,7 +135,7 @@
         <div class="stage grow">
           <canvas></canvas>
           <div id="hint"></div>
-          <button id="stopCheck" hidden title="Stop the KiCad check. Nothing is saved.">Cancel</button>
+          <button id="stopCheck" hidden title="Stop now. Nothing is saved.">Cancel</button>
           <div id="followBadge" hidden><span class="pulse"></span><b id="followTitle">Agent working</b><span id="followState"></span><button id="followEnd" hidden title="Leave the agent's draft and edit the saved project">Show saved project</button></div>
           <div id="diskBadge" role="status" hidden><b>The project files changed</b><span id="diskText"></span><button id="diskReload">Reload project</button></div>
           <div class="axes"><b>Y</b><span>X</span></div>

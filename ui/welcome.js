@@ -117,6 +117,7 @@ const commands = [
   ['Run design checks', 'Check', '', 'issues', () => !!model, 'drc validate'],
   ['Replace footprint…', 'Edit', '', changeFootprint, () => !viewerSession && !!(sch ? symbol && !symbol.ref.startsWith('#') : chosen), 'package change swap part'],
   ['Edit pin types…', 'Edit', '', inspectPins, () => sch && !!symbol && !symbol.ref.startsWith('#') && !viewerSession, 'inspector electrical input output passive power erc'],
+  ['Autoroute…', 'Board', '', 'routeAll', null, 'autorouter route all connections automatic tracks'],
   ['Straighten tracks…', 'Board', '', straightenTracks, () => !!model && !generated && !following && !viewerSession && scene?.tracks?.length > 0, 'steps stepped zigzag jagged staircase smooth clean copper routing'],
   ['Placement advice…', 'Board', '', placementAdvice, () => !!model && !generated && parts.length > 1, 'noise power signal suggest position group'],
   ['Check schematic (ERC)', 'Check', '', 'erc', null, 'electrical rules'],

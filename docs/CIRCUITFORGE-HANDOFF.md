@@ -14,6 +14,10 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## After 0.4.12 | not released
+
+- **Autoroute button** (L1): `ui/autoroute.js` has the dialog, and `stageBoard` stages the draft. `/api` `progress` reports `open` and `total` while the router runs, and `cancel` stops it. The website guide and the readme still say that the router needs an agent or do not name the button: update them with the release.
+
 ## 0.4.12 | 1 January 2027
 
 Second user's feedback, items G1 to G8 in [FIX-LIMITS.md](FIX-LIMITS.md): edit and delete imported parts, replace footprints, ZIP import, pin types, placement advice, tidy silkscreen and the last project. The files are named in the list below. The first 0.4.12 files of 1 January were replaced the same day by a build with **Straighten tracks**. Copies of the first build have the same version number, so they get no update button for it. Package from a clean checkout: `tests/package.py` takes every file in `samples/`, also KiCad's local `.history` folders.

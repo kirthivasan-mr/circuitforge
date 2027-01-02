@@ -409,7 +409,7 @@ function controls() {
   $('dirty').textContent = n ? n + ' pending' : '';
   $('erc').disabled = busy || !model?.schematics?.length;
   $('reject').hidden = !preview?.agent || preview?.published;
-  $('reject').textContent = preview?.profileEdit ? 'Reject profile' : 'Reject agent proposal';
+  $('reject').textContent = preview?.rejectLabel || (preview?.profileEdit ? 'Reject profile' : 'Reject agent proposal');
   $('reject').disabled = busy;
   $('undo').disabled = busy || !past.length;
   $('redo').disabled = busy || !future.length;
@@ -434,7 +434,7 @@ function controls() {
     for (const id of ['chat', 'route', 'library', 'three', 'generate']) $(id).disabled = true;
   }
   if (following)
-    for (const id of ['save', 'reset', 'chat', 'manufacture', 'apply', 'x', 'y', 'generate', 'rotate', 'flip', 'delete', 'route', 'library', 'value', 'undo', 'redo'])
+    for (const id of ['save', 'reset', 'chat', 'manufacture', 'apply', 'x', 'y', 'generate', 'rotate', 'flip', 'delete', 'route', 'routeAll', 'library', 'value', 'undo', 'redo'])
       if ($(id)) $(id).disabled = true;
   if (following) $('editValue').querySelector('button').disabled = $('flip').disabled = true;
   if (viewerSession) {
@@ -1212,9 +1212,10 @@ async function task(message, fn, current = true) {
   clearTimeout(notice);
   // KiCad can need minutes on a large board: show what it does and offer Cancel.
   const watch = setInterval(async () => {
-    const { step, seconds } = await api('progress').catch(() => ({}));
+    const now = await api('progress').catch(() => ({})),
+      { step, seconds } = now;
     if (!busy || !step) return ($('stopCheck').hidden = true);
-    $('hint').textContent = step + ' in KiCad · ' + seconds + ' s';
+    $('hint').textContent = now.total == null ? step + ' in KiCad · ' + seconds + ' s' : routingLine(now);
     $('stopCheck').hidden = false;
   }, 1000);
   try {
@@ -1745,7 +1746,7 @@ $('profileStage').onclick = () => {
   // Choosing a profile here is the user's yes to its layers.
   stageBoard({fab_profile: $('profileName').value, accept: ['layers_added']}, 'Checking fabrication profile…');
 };
-function stageBoard(options, message) {
+function stageBoard(options, message, rejectLabel) {
   const run = async () => {
     for (const m of options.moves || []) m.revision = model.revision;
     const result = await api('draft', {draft: {...makeDraft(), ...options}});
@@ -1755,7 +1756,7 @@ function stageBoard(options, message) {
     past = [];
     future = [];
     useLayout(candidate);
-    preview = {...result, agent: true, copper: true, profileEdit: !!options.fab_profile, again: run};
+    preview = {...result, agent: true, copper: true, profileEdit: !!options.fab_profile, rejectLabel, again: run};
     report([result]);
     inspect();
   };

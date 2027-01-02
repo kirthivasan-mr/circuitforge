@@ -4,7 +4,7 @@ Problems found while using CircuitForge, and the work that makes it easier to us
 
 **Priority:** P1 stops common work or breaks trust. P2 makes everyday work smooth. P3 makes starting easier or adds more proof.
 
-**Item letters:** U is a bug found in use, E is ease of use and H is proof on real hardware.
+**Item letters:** U is a bug found in use, E is ease of use, H is proof on real hardware and L is a limit found in review.
 
 The earlier list, from the audit of version 0.4.5, is in the Git history: `git show v0.4.7:docs/FIX-LIMITS.md`.
 
@@ -110,6 +110,33 @@ Not a fault of CircuitForge: Codex refused two commits that would have left more
 | [x] G7 | P1 | The footprint of a placed part cannot be replaced. | Done: click **Footprint** in the inspector. Tracks stay as they are. | `tests/footprint_ui.py` passes. |
 | [x] G9 | P2 | Tracks that an agent worked out itself climb in tiny steps. | Done: they are made plain when sent, and **Straighten tracks** does it for saved boards. | `tests/straight_ui.py` passes. |
 | [ ] G8 | P3 | SnapEDA and Ultra Librarian have to be searched in a browser. | Checked on 1 January 2027: both [SnapEDA's terms](https://www.snapeda.com/about/terms/) (5.1 j) and [Ultra Librarian's](https://www.ultralibrarian.com/legal) forbid automated access. SnapEDA allows it with written permission and has an [API on request](https://www.snapeda.com/get-api/), with a free version. Ask for access first. | SnapEDA has given access, or the item is dropped. |
+
+## Open problems, 1 January 2027
+
+From a review of version 0.4.12, in order of priority. Older open items stay in their own tables: E8 (signing), A11 (large agent answers), G8 (part sites) and H1 to H5 (real boards).
+
+| Item | Priority | Problem | Task | Done when |
+|---|---|---|---|---|
+| [x] L1 | P1 | The editor has no Autoroute button. Only an agent or the command line can start the router. | Add the button with progress and cancel. | A board can be routed without an agent. **Done**, not released yet. Test: `tests/autoroute_ui.py`. |
+| [ ] L2 | P1 | Ground pours are shown in the editor but cannot be drawn or edited. | Add drawing, editing and deleting of pours. | A pour can be made and changed by hand, and Undo takes it back. |
+| [ ] L3 | P1 | The workflow tests in `tests/` run only on a developer's computer. CI runs the Rust tests and a script syntax check. | Run them in CI with KiCad and Chrome. | A push that breaks a workflow fails in CI. |
+| [ ] L4 | P1 | Two different builds were released as 0.4.12. Copies of the first get no update notice. | Release 0.4.13. Never reuse a version number. | Every 0.4.12 copy is offered the update. |
+| [ ] L5 | P1 | Nothing calculates circuit voltages and currents. A wrong resistor value or an overloaded part can pass ERC and DRC. | Calculate the operating point with the ngspice that KiCad installs, and compare it with part ratings. List parts without a model. | A test circuit with an overloaded resistor is reported. |
+| [ ] L6 | P2 | Dragging a track shows where copper gets too close, but does not avoid it. | Steer around obstacles. | A dragged track keeps its clearance. |
+| [ ] L7 | P2 | Net labels stay behind when a group moves on the schematic. | Move labels with their group. | The nets are the same after the move. |
+| [ ] L8 | P2 | Updating the PCB adds parts, but does not reroute existing tracks. Tracks do not follow a flipped part or a replaced footprint. | Offer to reroute the affected nets. | A changed part can be reconnected in one step. |
+| [ ] L9 | P2 | Repeated and deeply nested sheets have limited editing. | Support them for placing and wiring. | A project with a repeated sheet can be edited. |
+| [ ] L10 | P2 | Datasheet facts come from the agent. A misread datasheet can pass the checks. | Show each fact with its source page for the user to confirm. | The review separates confirmed facts from unconfirmed ones. |
+| [ ] L11 | P2 | Only KiCad 10.0.8 and later 10.0 versions are accepted. 10.1 would be refused. | Test new KiCad versions early and extend the check. | The next KiCad version works when it is released. |
+| [ ] L12 | P2 | `tests/package.py` packs local `.history` folders from `samples/`. | Leave them out. | A package from a used checkout holds no local history. |
+| [ ] L13 | P2 | `OVERVIEW.md` is out of date. It lists net classes as open, but the router supports them. | Bring it up to date. | Its open items match the program. |
+| [ ] L14 | P3 | The router has a fixed 0.05 mm grid, at most 2,048 pads, no new blind or buried vias and no curved tracks. | Try a finer grid near small pads first. | A fine-pitch test board routes. |
+| [ ] L15 | P3 | Differential pairs and length matching exist, but no impedance calculation. | Calculate the width and gap from the board stack. | The result agrees with a known calculator. |
+| [ ] L16 | P3 | There are no voltage or frequency plots, and a manufacturer's SPICE model cannot be attached. Needs the operating point above. | Add plots and model import. | An RC filter shows the expected response. |
+| [ ] L17 | P3 | Only Windows is supported. The Linux window is untested. | Test and package for Linux. | The workflow tests pass on Linux. |
+| [ ] L18 | P3 | The built-in AI chat was tested only with a fixture, not a live model. | Test it with a live model. | The results are written down. |
+| [ ] L19 | P3 | The update button has no automatic test. | Add one with a local release answer. | The test covers finding, downloading and checking an update. |
+| [ ] L20 | P3 | Part stock, price and end-of-life state are not shown. | Find a source whose terms allow it. | The parts list shows them. |
 
 ## Proof on real hardware
 

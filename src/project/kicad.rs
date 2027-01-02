@@ -1,10 +1,7 @@
 //! Running KiCad's command line: time limit, progress, cancelling and the
 //! design rule check with its stored reports.
 use super::*;
-use std::sync::{
-    Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Mutex;
 
 pub fn cli() -> PathBuf {
     if let Some(c) = std::env::var_os("CIRCUITFORGE_KICAD") {
@@ -31,23 +28,27 @@ pub fn cli() -> PathBuf {
 pub(super) fn kicad(input: &Path, out: &Path, args: &[&str]) -> Result<()> {
     run_kicad(input, Some(out), args, None)
 }
-static STOP: AtomicBool = AtomicBool::new(false);
+pub(super) const CANCELLED: &str = "Cancelled. Nothing was changed.";
 /// Running KiCad processes, oldest first. A check can use two at once.
 static STEPS: Mutex<Vec<(&'static str, Instant)>> = Mutex::new(vec![]);
 /// Called before a check that the user can cancel.
 pub fn begin() {
-    STOP.store(false, Ordering::Relaxed);
+    board::router::stop(false);
 }
 pub fn cancel() {
-    STOP.store(true, Ordering::Relaxed);
+    board::router::stop(true);
 }
-/// What KiCad is doing now, for a progress line.
+/// What KiCad or the autorouter is doing now, for a progress line. Only the
+/// autorouter has a `total`.
 pub fn progress() -> Value {
     let now = STEPS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .first()
         .copied();
+    if let (None, Some(p)) = (now, board::router::progress()) {
+        return json!({"step":p.step,"seconds":p.begin.elapsed().as_secs(),"limit":p.limit.as_secs(),"open":p.open,"total":p.total});
+    }
     json!({"step":now.map(|s| s.0),"seconds":now.map(|s| s.1.elapsed().as_secs()),"limit":time_limit().as_secs()})
 }
 /// Large boards can need minutes. CIRCUITFORGE_KICAD_TIMEOUT_S changes the limit.
@@ -142,8 +143,8 @@ pub(super) fn run_kicad(
             Ok(None) => (),
             Err(e) => break Err(e.into()),
         }
-        if shown && STOP.load(Ordering::Relaxed) {
-            break stop(&mut child, "Cancelled. Nothing was changed.".into());
+        if shown && board::router::stopped() {
+            break stop(&mut child, CANCELLED.into());
         }
         if t.elapsed() > limit {
             break stop(

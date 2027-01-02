@@ -375,6 +375,16 @@ Run **Placement advice…** from the command list. It sorts the parts of the sav
 
 On a board without tracks it also suggests free places for those parts and for decoupling capacitors that are far from their chip. **Move parts** makes that one draft edit. Connectors, locked parts and parts at the board edge stay. The groups are a guess from names, pin names and nets, so give nets clear names such as `ADC_IN` or `SW`.
 
+## Autoroute
+
+Click **Autoroute…** above the board, or run it from the command list, to route all open connections of the saved board without an agent.
+
+- **Before:** save or discard your edits. Choose after how long the router has to stop, from 30 seconds to 10 minutes. It mostly ends much sooner.
+- **Meanwhile:** a line shows the step, how many connections are made and the time. **Cancel** stops the router or the KiCad check, and nothing is changed.
+- **After:** you see the tracks and the KiCad checks. **Save project** keeps them, **Reject routing** removes them. Connections that found no way stay open and are listed.
+- Widths, gaps and via sizes come from the net classes. Saved tracks stay, unless they block a connection. Lock a track in KiCad to keep it in any case.
+- Layers, planes, pairs and lengths can only be set by an agent or the command line, see [NATIVE-ROUTER.md](NATIVE-ROUTER.md).
+
 ## Straighten tracks
 
 An agent that works out its own path can leave tracks that climb in tiny steps. They connect, but look rough and are hard to edit.

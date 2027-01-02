@@ -7,6 +7,7 @@ mod planes;
 mod rescue;
 mod shove;
 mod stitch;
+mod watch;
 pub use super::specctra::Copper;
 use super::{
     specctra::{Design, Land},
@@ -23,6 +24,8 @@ use std::{
     time::{Duration, Instant},
 };
 pub use stitch::stitch;
+use watch::late;
+pub use watch::{Progress, Watch, progress, stop, stopped};
 
 const STEP: i64 = 50_000;
 const WALL: u16 = u16::MAX;
@@ -254,7 +257,7 @@ impl Search {
         bias: u32,
         most: usize,
     ) -> Result<Option<Vec<usize>>> {
-        ensure!(Instant::now() < self.deadline, "native autoroute timeout");
+        ensure!(!late(self.deadline), "native autoroute timeout");
         for i in self.visited.drain(..) {
             self.cost[i] = INF
         }
@@ -296,7 +299,7 @@ impl Search {
                 self.capped = true;
                 break;
             }
-            if expanded % 4096 == 0 && Instant::now() >= self.deadline {
+            if expanded % 4096 == 0 && late(self.deadline) {
                 result = Err(anyhow::anyhow!("native autoroute timeout"));
                 break;
             }
@@ -482,7 +485,7 @@ fn obstacles(
     let track_edge = d.edge + s.width / 2 + chord;
     let via_edge = d.edge + s.via / 2 + chord;
     for l in &d.outline {
-        ensure!(Instant::now() < deadline, "native autoroute timeout");
+        ensure!(!late(deadline), "native autoroute timeout");
         for (&a, &b) in l.iter().zip(l.iter().cycle().skip(1)) {
             let lo = [0, 1].map(|k| a[k].min(b[k]));
             let hi = [0, 1].map(|k| a[k].max(b[k]));
@@ -503,7 +506,7 @@ fn obstacles(
         ensure!(z.pts.len() <= 1024, "keepout polygon too complex");
         for (j, i) in g.rect(a, b, s.via.max(s.width)).enumerate() {
             if j % 4096 == 0 {
-                ensure!(Instant::now() < deadline, "native autoroute timeout")
+                ensure!(!late(deadline), "native autoroute timeout")
             }
             let gap = polygon(g.xy(i), &z.pts);
             if gap < s.width / 2 + 6000 {
@@ -519,7 +522,7 @@ fn obstacles(
         }
     }
     for p in &d.pads {
-        ensure!(Instant::now() < deadline, "native autoroute timeout");
+        ensure!(!late(deadline), "native autoroute timeout");
         let owner = ids.get(&p.net).copied().unwrap_or(WALL);
         let c = class(d, &p.net).clearance.max(s.clearance);
         let margin = s.width / 2 + c + 2500;
@@ -1133,6 +1136,7 @@ fn solve(
     // Jobs are links, then plane fanouts. Fanouts start first; a link that
     // fails gains priority and claims its channel before them next pass.
     let jobs = edges.len() + fans.len();
+    let total = jobs + fixed.len();
     let mut order: Vec<_> = (edges.len()..jobs).chain(0..edges.len()).collect();
     let mut best = None;
     let mut score = (usize::MAX, 0);
@@ -1166,7 +1170,13 @@ fn solve(
         }
         let mut paths = vec![vec![]; jobs];
         let mut missed = vec![];
-        for &index in &order {
+        for (done, &index) in order.iter().enumerate() {
+            match score.0 {
+                0 => watch::show("Looking for fewer vias", 0, total),
+                // Nothing is known before the end of the first pass.
+                usize::MAX => watch::show("Routing", jobs - done + missed.len(), total),
+                open => watch::show("Routing", open, total),
+            }
             if index >= edges.len() {
                 let f = &fans[index - edges.len()];
                 let path = f.route(&g, &cells[plane[f.net as usize]], &mut search);
@@ -1263,6 +1273,7 @@ fn solve(
             threads / 2
         };
         let until = begin + timeout * 4 / 5;
+        watch::show("Making room", score.0, total);
         let done = rescue::Rescue {
             g: &g,
             pins: &pins,
@@ -1272,6 +1283,8 @@ fn solve(
             stamp_one: &stamp_one,
             necks: &necks,
             reach: (widest as usize).div_ceil(rescue::TILE),
+            total,
+            planes_open: missed.iter().filter(|m| !m["kind"].is_null()).count(),
         }
         .best(threads, &mut edges, &mut paths, until);
         rescued = json!({"open_before":done.before,"open_after":done.after,"searches":done.searches,"taken_up":done.taken_up,"elapsed_ms":done.elapsed_ms});
@@ -1281,6 +1294,7 @@ fn solve(
         }
         score.0 = missed.len();
     }
+    watch::show("Looking for fewer vias", score.0, total);
     search.deadline = deadline;
     let cost = |path: &[usize]| {
         let mut total = 0_u64;
@@ -1319,7 +1333,7 @@ fn solve(
         let before = improvements;
         'net: for net in 1..=names.len() as u16 {
             // A finished board is worth more than a shorter one.
-            if begin.elapsed() > refine_until {
+            if begin.elapsed() > refine_until || watch::stopped() {
                 break;
             }
             let indices: Vec<_> = order

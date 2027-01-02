@@ -493,7 +493,8 @@ function studioControls() {
   $('value').disabled = $('editValue').querySelector('button').disabled = busy || !editableSymbol();
   $('width').disabled = !!line;
   $('copper').disabled = !!line && $('copper').options.length < 3;
-  $('flip').hidden = sch;
+  $('flip').hidden = $('routeAll').hidden = sch;
+  $('routeAll').disabled = !canAutoroute();
   $('flip').disabled = busy || sch || !!several || !!preview?.copper || !active(chosen);
   $('via').disabled = busy || sch || !line;
   $('via').classList.toggle('on', !!line?.armed);

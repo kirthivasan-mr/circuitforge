@@ -146,9 +146,10 @@ pub fn reroute(
     let count = rounds.len() as u32;
     for (i, nets) in rounds.into_iter().enumerate() {
         let left = timeout.saturating_sub(begin.elapsed());
-        if nets.is_empty() || left < Duration::from_secs(2) {
+        if nets.is_empty() || left < Duration::from_secs(2) || watch::stopped() {
             continue;
         }
+        watch::again();
         let gone: Vec<&Loose> = free.iter().filter(|t| nets.contains(&*t.net)).collect();
         let patches = gone.iter().map(|t| (t.node.r.clone(), String::new()));
         let cleared = crate::board::edit::apply(board, patches.collect())?;

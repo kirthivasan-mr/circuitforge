@@ -742,6 +742,8 @@ fn serve(
                     "\n",
                     include_str!("../ui/advice.js"),
                     "\n",
+                    include_str!("../ui/autoroute.js"),
+                    "\n",
                     include_str!("../ui/tutorial.js"),
                     "\n",
                     include_str!("../ui/chat.js"),
@@ -804,6 +806,8 @@ fn serve(
                             })
                             .unwrap_or_else(|e| json!({"error":format!("{e:#}")}))
                             .to_string();
+                        // A late cancel must not stop what comes next.
+                        crate::project::begin();
                         let _ = req.respond(
                             Response::from_string(body)
                                 .with_header(header(
