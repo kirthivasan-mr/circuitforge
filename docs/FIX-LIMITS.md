@@ -128,8 +128,8 @@ From a review of version 0.4.12, in order of priority. Older open items stay in 
 | [ ] L9 | P2 | Repeated and deeply nested sheets have limited editing. | Support them for placing and wiring. | A project with a repeated sheet can be edited. |
 | [ ] L10 | P2 | Datasheet facts come from the agent. A misread datasheet can pass the checks. | Show each fact with its source page for the user to confirm. | The review separates confirmed facts from unconfirmed ones. |
 | [ ] L11 | P2 | Only KiCad 10.0.8 and later 10.0 versions are accepted. 10.1 would be refused. | Test new KiCad versions early and extend the check. | The next KiCad version works when it is released. |
-| [ ] L12 | P2 | `tests/package.py` packs local `.history` folders from `samples/`. | Leave them out. | A package from a used checkout holds no local history. |
-| [ ] L13 | P2 | `OVERVIEW.md` is out of date. It lists net classes as open, but the router supports them. | Bring it up to date. | Its open items match the program. |
+| [x] L12 | P2 | `tests/package.py` packs local `.history` folders from `samples/`. | Leave them out. | A package from a used checkout holds no local history. **Done.** `local()` in `tests/package_samples.py` decides it for both ZIPs, and the installer has the same list. Checked with planted folders: the old installer packed 22 such files, the new one none. |
+| [x] L13 | P2 | `OVERVIEW.md` is out of date. It lists net classes as open, but the router supports them. | Bring it up to date. | Its open items match the program. **Done** on 2 January 2027. |
 | [ ] L14 | P3 | The router has a fixed 0.05 mm grid, at most 2,048 pads, no new blind or buried vias and no curved tracks. | Try a finer grid near small pads first. | A fine-pitch test board routes. |
 | [ ] L15 | P3 | Differential pairs and length matching exist, but no impedance calculation. | Calculate the width and gap from the board stack. | The result agrees with a known calculator. |
 | [ ] L16 | P3 | There are no voltage or frequency plots, and a manufacturer's SPICE model cannot be attached. Needs the operating point above. | Add plots and model import. | An RC filter shows the expected response. |

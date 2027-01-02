@@ -1,7 +1,7 @@
 """Assemble local preview archives from an explicit allowlist after the release build."""
 import json, subprocess, shutil, sys, tomllib, zipfile
 from pathlib import Path
-from package_samples import stage
+from package_samples import local, stage
 stage()
 exe=Path('CircuitForge.exe')
 # Optional binary path, for a build outside target/release.
@@ -36,7 +36,7 @@ notices.append('Microsoft Edge WebView2 Loader (WebView2Loader.dll, embedded in 
 notices.append('three.js 0.180.0 MIT (embedded 3D viewer modules, ui/vendor/three)\n'+Path('ui/vendor/three/LICENSE').read_text(encoding='utf8'))
 Path('THIRD-PARTY.txt').write_text('\n\n'.join(notices),encoding='utf8')
 def files(*roots):
-    return [p for d in roots for p in Path(d).rglob('*') if p.is_file() and p.suffix not in ('.lck','.kicad_prl','.pyc') and not {'__pycache__','.circuitforge'}&set(p.parts)]
+    return [p for d in roots for p in Path(d).rglob('*') if p.is_file() and not local(p)]
 shared=[Path('README.md'),Path('LICENSE'),Path('THIRD-PARTY.txt'),Path('docs/PHASE2.md'),Path('docs/WORKSPACE.md'),Path('docs/TUTORIAL.md'),Path('docs/PRIVACY.md'),Path('docs/CODE-SIGNING.md')]+files('samples/Divider','samples/Blank','samples/Probe','samples/TinyTapeout','samples/Examples')
 source=files('src','tests','core','ui','experiments','vendor','assets','installer','docs')+list(Path().glob('*.md'))+list(map(Path,['Cargo.lock','Cargo.toml','.gitignore','build.rs','rust-toolchain.toml','.github/workflows/ci.yml','.github/workflows/release.yml']))
 for name,items in [('CircuitForge-Windows.zip',[exe]),('CircuitForge-Agent-Source.zip',source)]:
@@ -47,6 +47,7 @@ for name,items in [('CircuitForge-Windows.zip',[exe]),('CircuitForge-Agent-Sourc
             z.write(staged,p.as_posix())
     with zipfile.ZipFile(name) as z:
         assert z.testzip() is None
+        assert not [n for n in z.namelist() if local(Path(n))],name
         for p in entries:
             staged=Path("target/installer-samples",*p.parts[1:]) if name=="CircuitForge-Windows.zip" and p.parts[0]=="samples" and p.parts[1] not in ("Blank","Examples") else p
             assert z.read(p.as_posix())==staged.read_bytes()

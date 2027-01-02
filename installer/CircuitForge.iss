@@ -100,11 +100,11 @@ Source: "..\docs\PHASE2.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\PRIVACY.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\CODE-SIGNING.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 ; Samples only: never test stores, locks, editor state or exported copies.
-Source: "..\samples\Blank\*"; DestDir: "{app}\samples\Blank"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
-Source: "..\samples\Examples\*"; DestDir: "{app}\samples\Examples"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
-Source: "..\target\installer-samples\Divider\*"; DestDir: "{app}\samples\Divider"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
-Source: "..\target\installer-samples\Probe\*"; DestDir: "{app}\samples\Probe"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
-Source: "..\target\installer-samples\TinyTapeout\*"; DestDir: "{app}\samples\TinyTapeout"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
+Source: "..\samples\Blank\*"; DestDir: "{app}\samples\Blank"; Excludes: "*.lck,*.kicad_prl,.circuitforge,.history,*-backups"; Flags: recursesubdirs ignoreversion
+Source: "..\samples\Examples\*"; DestDir: "{app}\samples\Examples"; Excludes: "*.lck,*.kicad_prl,.circuitforge,.history,*-backups"; Flags: recursesubdirs ignoreversion
+Source: "..\target\installer-samples\Divider\*"; DestDir: "{app}\samples\Divider"; Excludes: "*.lck,*.kicad_prl,.circuitforge,.history,*-backups"; Flags: recursesubdirs ignoreversion
+Source: "..\target\installer-samples\Probe\*"; DestDir: "{app}\samples\Probe"; Excludes: "*.lck,*.kicad_prl,.circuitforge,.history,*-backups"; Flags: recursesubdirs ignoreversion
+Source: "..\target\installer-samples\TinyTapeout\*"; DestDir: "{app}\samples\TinyTapeout"; Excludes: "*.lck,*.kicad_prl,.circuitforge,.history,*-backups"; Flags: recursesubdirs ignoreversion
 
 ; The desktop is a real folder even with a test profile, so test builds add no shortcuts.
 #ifndef SmokeTest

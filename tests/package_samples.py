@@ -3,6 +3,17 @@
 import os, shutil, subprocess, tempfile
 from pathlib import Path
 
+# What KiCad, CircuitForge and Python leave beside a design on this computer. The
+# Excludes lines in installer/CircuitForge.iss name the same files of a design.
+LOCAL = shutil.ignore_patterns(
+    "*.lck", "*.kicad_prl", "*.pyc", "__pycache__", ".circuitforge", ".history", "*-backups"
+)
+
+
+def local(path):
+    """True for a file that belongs to this computer and not in a package."""
+    return bool(LOCAL(None, path.parts))
+
 
 def stage():
     dest = Path("target/installer-samples")
@@ -18,9 +29,7 @@ def stage():
             folder = shutil.copytree(
                 src,
                 Path(tmp) / name,
-                ignore=shutil.ignore_patterns(
-                    "*.lck", "*.kicad_prl", ".circuitforge", "*-backups"
-                ),
+                ignore=LOCAL,
             )
             for kind in ("pcb", "sch"):
                 for design in sorted(folder.rglob("*.kicad_" + kind)):
@@ -30,11 +39,7 @@ def stage():
                         timeout=120,
                     )
             for original in src.rglob("*"):
-                if (
-                    not original.is_file()
-                    or original.suffix in [".lck", ".kicad_prl"]
-                    or ".circuitforge" in original.parts
-                ):
+                if not original.is_file() or local(original):
                     continue
                 rel = original.relative_to(src)
                 p = folder / rel
