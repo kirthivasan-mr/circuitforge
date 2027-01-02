@@ -112,6 +112,7 @@
             <option value=".001">Free</option>
           </select>
           <button id="routeAll" data-i="trace" title="Let CircuitForge route all open connections" disabled>Autoroute…</button>
+          <button id="newPour" data-i="pour" title="Fill an area with copper of one net, such as GND" disabled>Pour…</button>
           <div class="grow"></div>
           <button id="minus" data-i="minus" title="Zoom out"></button><span id="zoom">100%</span
           ><button id="plus" data-i="plus" title="Zoom in"></button
@@ -147,6 +148,7 @@
           <div class="tabs">
             <button class="active" id="activity">Activity</button><button id="issues" title="Run KiCad design checks">Design checks</button
             ><button id="erc" title="Check saved schematic in KiCad">ERC</button
+            ><button id="simulation" title="Calculate voltages, currents and heat of the saved schematic">Simulation</button
             ><button id="changes">Changes</button
             ><button id="agentErrors" title="What the agent still has to fix" hidden>Agent errors</button
             ><button id="agentNotes" title="Advice from the last review. These are not errors" hidden>Review notes</button>

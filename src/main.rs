@@ -42,6 +42,10 @@ fn run() -> Result<()> {
         }
         return Ok(());
     }
+    if args[1] == "--spice" {
+        // A short-lived child of the simulation, see src/project/spice.rs.
+        return project::spice(args.get(2).map_or("", String::as_str));
+    }
     attach_console(args[1] == "--console");
     if args[1] == "--console" {
         if let Err(e) = console::run() {

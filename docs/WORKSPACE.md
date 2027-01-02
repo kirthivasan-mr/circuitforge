@@ -10,7 +10,7 @@ See the [README](../README.md) for installation and connecting agents. Sections 
 
 ## Introduction
 
-The first start shows three pages: how a change is checked and saved, how agents connect through MCP, and what to ask an agent first. You can connect agents on the second page. **Skip** leads to the project chooser. To see it again, choose **How CircuitForge works** in the project chooser or the command palette. The file `%LOCALAPPDATA%\CircuitForge\welcome-seen` marks that it was shown.
+The first start shows three pages: how a change is checked and saved, how agents connect through MCP, and what to ask an agent first. You can connect agents on the second page. **Skip** leads to the project chooser. To see it again, choose **How CircuitForge works** in the project chooser or the command palette. The file `%LOCALAPPDATA%\CircuitForge\welcome-seen` marks that it was shown. It appears once, also when you close the window on its first page, and never after an update.
 
 After that, CircuitForge opens your last project on the board or sheet you left. If the project was moved or deleted, or is open in another CircuitForge window, the project chooser appears instead. Choose **Open project** at any time to switch.
 
@@ -78,7 +78,7 @@ CircuitForge runs a local Rust process and shows the workspace in its own framel
 - **Title bar.** The header acts as the title bar. Drag an empty part of it to move the window; double-click to maximize or restore. Window snapping works as usual.
 - **Window buttons.** Minimize, maximize/restore and close follow **Save project**. Close asks first when draft changes have not been saved.
 - **Resize.** Drag the window edges when it is not maximized. Drag the edges between the left panel, canvas, right panel and activity log to resize panels; double-click an edge to reset it. Panel sizes reset on the next start.
-- **Update.** An **Update** button appears in the header only while a newer release is published on GitHub. Otherwise it is hidden, also when you are offline. It shows what is new. **Update now** downloads the setup file, compares it with the checksum of the release, opens it and closes CircuitForge. Save your changes first. A portable copy opens the release page instead. CircuitForge asks GitHub at the start and every six hours, and sends nothing about you or your project. Set `CIRCUITFORGE_UPDATES=off` to turn this off.
+- **Update.** An **Update** button appears in the header only while a newer release is published on GitHub. Otherwise it is hidden, also when you are offline. It shows what is new. **Update now** downloads the setup file and compares it with the checksum of the release. Setup then closes CircuitForge, shows a progress bar and opens the new version with the same project and sheet. Save your changes first, and close other windows that have a project open. Windows asks for permission when CircuitForge was installed for all users. Agents that were connected need a restart. A portable copy opens the release page instead. CircuitForge asks GitHub at the start and every six hours, and sends nothing about you or your project. Set `CIRCUITFORGE_UPDATES=off` to turn this off.
 - **Links** in the workspace open in your default browser.
 - **Data.** The window keeps its WebView2 profile in `%LOCALAPPDATA%\CircuitForge\WebView2`. The uninstaller removes it.
 
@@ -384,6 +384,30 @@ Click **Autoroute…** above the board, or run it from the command list, to rout
 - **After:** you see the tracks and the KiCad checks. **Save project** keeps them, **Reject routing** removes them. Connections that found no way stay open and are listed.
 - Widths, gaps and via sizes come from the net classes. Saved tracks stay, unless they block a connection. Lock a track in KiCad to keep it in any case.
 - Layers, planes, pairs and lengths can only be set by an agent or the command line, see [NATIVE-ROUTER.md](NATIVE-ROUTER.md).
+
+## Copper pours
+
+Click **Pour…** above the board. Choose the net, the layer, the gap to other nets and how pads join. **Fill whole board** covers the board up to its edge clearance. **Draw outline** lets you click the corners: **Enter** or a click on the first corner closes it, **Backspace** takes back the last one.
+
+- **Select** a pour by its dashed edge. **Zones** has to be visible in the layer list. Where two pours share an edge, the layer chosen for routing wins.
+- **Reshape** it by dragging a corner. Drag the middle of a side to add a corner, and drop a corner on the next one to remove it.
+- The Inspector changes net, layer, gap, thinnest copper, pads, spokes and priority. **Delete** removes the pour. Undo and Redo work as for tracks.
+- While a draft is open you see the area of changed pours. KiCad fills the copper when you save.
+- Where pours of two nets overlap, a new smaller one gets the higher priority, so that the larger one goes around it.
+- Pours with curves, holes or hatching, teardrops, rule areas and locked pours can only be changed in KiCad. A pour on several layers keeps them.
+- Agents change saved pours with `copper.zones` and delete them with `copper.remove` in `cf_draft`.
+
+## Simulation
+
+Open the **Simulation** tab, or run **Simulate the circuit** from the commands. CircuitForge calculates the saved schematic at rest with the ngspice that KiCad installs: the voltage of each net, and the voltage, current and heat of each part. Nothing in the project files changes.
+
+1. Nets whose name is a voltage, such as `+3V3`, supply it. Batteries supply their value. Switches count as closed.
+2. Choose **Supplies and loads…** for what the schematic does not say: the voltage of `VBUS`, the current a chip takes, an output that is high, a diode voltage from the datasheet, or an open switch. The project keeps these entries.
+3. Read the findings at the top. A part is reported when it is over its **Power**, **Voltage** or **Current** property. Without a stated rating, resistors are compared with the usual power of their size and LEDs with 20 mA. LEDs and polarized capacitors that are the wrong way round, and short circuits, are reported too.
+
+Resistors, diodes, LEDs, NPN and PNP transistors, switches, fuses, coils and batteries are calculated with simple models. Chips, MOSFETs and Zener diodes are not. **Not simulated** names them, and a value that they could change says so. What is plugged into a connector is unknown, so state the current of its pin. **Assumed** lists every assumption. Treat the values as estimates. There are no signals over time.
+
+Agents use `cf_inspect` with `query: simulate` and `conditions`. The final review runs the same calculation and adds its findings to the list.
 
 ## Straighten tracks
 

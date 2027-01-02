@@ -27,6 +27,8 @@ function initStudio(file, keep) {
   symbol = wire = null;
   routes = [];
   copper = noCopper();
+  pours = noPours();
+  pourPick = null;
   picked = new Set();
   group = new Set();
   pinTypes = {};
@@ -57,6 +59,7 @@ function snapshot() {
     pcb: edits().map((p) => [p.id, p.x, p.y, p.turns]),
     routes: [...routes],
     copper,
+    pours,
     pinTypes,
     docs: docs.map((d) => ({
       symbols: d.symbols.map((p) => ({ ...p })),
@@ -93,6 +96,7 @@ function restore(state) {
   // Drafts saved by older versions have no copper edits or route IDs.
   routes = state.routes.map((r) => (r.id ? r : { ...r, id: crypto.randomUUID() }));
   copper = state.copper || noCopper();
+  pours = state.pours || noPours();
   pinTypes = state.pinTypes || {};
   picked = new Set(pickedItems().map((g) => g.id));
   docs.forEach((d, i) => {
@@ -149,6 +153,7 @@ function pendingCount() {
     edits().length +
     routes.length +
     copperCount() +
+    pourCount() +
     sheetChanges().reduce((n, d) => n + d.symbols.length + d.paths.length + d.remove.length + d.pin_types.length, 0)
   );
 }
@@ -176,13 +181,19 @@ function legs(r) {
   return [...out, { layer, points: r.points.slice(from) }];
 }
 function makeDraft() {
-  const revision = model.revision;
+  const revision = model.revision,
+    pour = pourData(),
+    tracks = copperCount() ? copperData() : {};
   return {
     revision,
     layout: generated?.digest,
     moves: edits().map((p) => ({ revision, id: p.id, x_nm: nm(p.x), y_nm: nm(p.y), turns: p.turns, tracks: 'keep' })),
     routes: routes.map(routeData),
-    copper: copperCount() ? copperData() : undefined,
+    copper:
+      copperCount() || pour.edits.length || pour.remove.length
+        ? { ...tracks, remove: [...(tracks.remove || []), ...pour.remove], zones: pour.edits }
+        : undefined,
+    zones: pour.zones,
     sheets: sheetChanges(),
   };
 }
@@ -190,6 +201,7 @@ function listChanges(row) {
   if (preview?.copper) row('Proposal', scene.tracks.length + ' total segments, ' + scene.vias.length + ' vias. Review Design checks.');
   else if (generated) row('Layout', parts.length + ' KiCad library footprints from the saved netlist');
   if (copperCount()) listCopper(row);
+  if (pourCount()) listPours(row);
   for (const r of routes)
     row(r.net, r.layer + ' · ' + r.width + ' mm · ' + (r.points.length - 1) + ' segments' +
       (r.vias?.length ? ' · ' + r.vias.length + (r.vias.length === 1 ? ' via' : ' vias') : '')).onclick = () => {
@@ -352,6 +364,8 @@ async function offerRecovery() {
     docs.forEach((doc, i) => (d.defs?.[i] || []).forEach((def) => doc.defs.has(def.lib) || doc.defs.set(def.lib, def)));
     if (d.starter) starter = d.starter;
     restore(d.state);
+    // Restored pours have to be seen. The layer is hidden in a new window.
+    for (const g of [...pours.added, ...Object.values(pours.changed)].filter(Boolean)) showPours(g.layer);
   } catch (e) {
     restore(from);
     renderList();
@@ -413,6 +427,7 @@ function setView(on, target = sheet) {
   if (on && !target) return say('No schematic found. Choose Open project → New circuit.');
   cancelTool();
   highlight = '';
+  pourPick = null;
   picked = new Set();
   group = new Set();
   if (sch !== on) {
@@ -469,7 +484,7 @@ function studioControls() {
     !sheet?.symbols.length;
   $('generate').disabled = busy;
   $('syncBoard').hidden = !sch || !parts.length || !!generated;
-  $('syncBoard').disabled = busy || following || !!routes.length || !!edits().length || !!copperCount();
+  $('syncBoard').disabled = busy || following || !!routes.length || !!edits().length || !!copperCount() || !!pourCount();
   if (model)
     $('size').textContent = sch
       ? sheet.symbols.length +
@@ -488,13 +503,16 @@ function studioControls() {
         ' vias';
   const several = groupSize();
   $('rotate').disabled = busy || (!!several && !placing) || !(placing || (sch ? editableSymbol() : active(chosen)));
-  $('delete').hidden = !sch && !picked.size;
-  $('delete').disabled = busy || !(sch ? several || wire || editableSymbol() : picked.size && !pickedItems().some(fixedCopper));
+  const pour = pickedPour();
+  $('delete').hidden = !sch && !picked.size && !pour;
+  $('delete').disabled = busy || !(sch ? several || wire || editableSymbol() : pour ? !fixedPour(pour) : picked.size && !pickedItems().some(fixedCopper));
   $('value').disabled = $('editValue').querySelector('button').disabled = busy || !editableSymbol();
   $('width').disabled = !!line;
   $('copper').disabled = !!line && $('copper').options.length < 3;
   $('flip').hidden = $('routeAll').hidden = sch;
   $('routeAll').disabled = !canAutoroute();
+  $('newPour').hidden = sch;
+  $('newPour').disabled = !canPour();
   $('flip').disabled = busy || sch || !!several || !!preview?.copper || !active(chosen);
   $('via').disabled = busy || sch || !line;
   $('via').classList.toggle('on', !!line?.armed);
@@ -754,7 +772,7 @@ $('rotate').onclick = () => {
   commitEdit('Rotated ' + p.ref, () => rotatePart(p, sch));
 };
 $('delete').onclick = () => {
-  if (!sch) return deleteCopper();
+  if (!sch) return pickedPour() ? deletePour() : deleteCopper();
   if (groupSize()) return deleteGroup();
   commitEdit('Removed ' + (wire ? 'wire' : symbol.ref), () => {
     const freed = wire ? wire.points : pinsOf(symbol).map((p) => p.xy);
@@ -948,7 +966,8 @@ function drawVias(r) {
 function cancelTool() {
   // Vias switch the layer while drawing. Go back to the side it started on.
   if (line) $('copper').value = line.layer;
-  placing = line = pointer = null;
+  placing = line = pointer = pourLine = null;
+  $('newPour').classList.remove('on');
   mode = 'select';
   highlight = '';
   $('route').classList.remove('on');
@@ -1249,6 +1268,10 @@ function toolDown(e) {
     });
     return true;
   }
+  if (mode === 'pour') {
+    pourCorner(pt);
+    return true;
+  }
   if (mode === 'route') {
     const target = nearest(pt);
     addPoint(target?.xy || snapGrid(pt), target);
@@ -1298,6 +1321,15 @@ function toolDown(e) {
 function toolMove(e) {
   if (drag?.copper) {
     dragCopper(e);
+    return true;
+  }
+  if (drag?.pour) {
+    dragPour(e);
+    return true;
+  }
+  if (!drag && mode === 'pour') {
+    pointer = snapGrid(world(e));
+    paint();
     return true;
   }
   if (sch && drag?.origins) {

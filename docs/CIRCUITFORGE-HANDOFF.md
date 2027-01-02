@@ -17,6 +17,9 @@ OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE
 ## After 0.4.12 | not released
 
 - **Autoroute button** (L1): `ui/autoroute.js` has the dialog, and `stageBoard` stages the draft. `/api` `progress` reports `open` and `total` while the router runs, and `cancel` stops it. The website guide and the readme still say that the router needs an agent or do not name the button: update them with the release.
+- **Pours** (L2): `ui/pours.js` keeps them in the draft state `pours`, apart from `copper`. `zone::patches` changes single settings of a saved pour and keeps the rest of its text. `scene` gives each outline its `settings`, or `held` with the reason why only KiCad can edit it.
+- **Simulation** (L5): `core/src/board/sim.rs` recognises parts, writes the ngspice text with names of its own and judges the answer. `src/project/spice.rs` starts the program again as `--spice <ngspice.dll>` for each run, with a limit of 20 s, so a fault in the library never reaches the editor. Conditions are kept in the review state. `depends_on` marks values behind a pin of a part without a model. `ui/simulate.js` has the tab and the dialog.
+- **Workflow tests** (L3): `tests/run.py` runs them several at a time and lists those left out, with the reason. A new script has to go in one of its two lists. The CI job `workflows` installs KiCad and runs them in three parts.
 
 ## 0.4.12 | 1 January 2027
 

@@ -297,9 +297,11 @@ mod ipc;
 mod layout;
 mod loads;
 mod silk;
+mod sim;
 pub use facts::{Facts, datasheet_review, needs_datasheet};
 pub use ipc::{ipc_review, named_voltage};
 pub use silk::tidy_references;
+pub use sim::{Circuit, Conditions, circuit};
 mod straight;
 pub use straight::{Gaps, step_review, straighten, track_ids};
 mod sync;
@@ -320,7 +322,7 @@ pub use page::{centre_board, keep_on_sheet, start_centred};
 mod review;
 mod zone;
 pub use review::electrical_review;
-pub use zone::{Islands, PadConnection, Zone, default_zones, refill, zones};
+pub use zone::{Islands, PadConnection, Zone, ZoneEdit, default_zones, refill, zones};
 pub mod catalog;
 pub mod schematic;
 pub mod value;
@@ -340,6 +342,9 @@ pub struct Pin {
 }
 #[derive(serde::Serialize)]
 pub struct Component {
+    /// What the library says about the part. Left out of results, which it would fill.
+    #[serde(skip)]
+    pub description: String,
     pub properties: value::Properties,
     pub library: String,
     pub reference: String,
@@ -373,6 +378,11 @@ pub fn resolved(s: &str) -> Result<Netlist> {
         .context("missing components")?
         .all("comp")
         .map(|p| Component {
+            description: p
+                .all("libsource")
+                .next()
+                .map(|s| s.field("description").to_owned())
+                .unwrap_or_default(),
             library: p
                 .all("libsource")
                 .next()

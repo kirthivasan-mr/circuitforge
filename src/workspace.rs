@@ -515,6 +515,16 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
                 &list("outputs"),
             )
         }
+        "simulate" => project.simulate(
+            v["revision"].as_str().context("revision required")?,
+            match &v["conditions"] {
+                Value::Null => None,
+                c => Some(serde_json::from_value(c.clone())?),
+            },
+        ),
+        "simulation_names" => {
+            project.simulation_names(v["revision"].as_str().context("revision required")?)
+        }
         "fab_profiles" => {
             use crate::project::quality;
             let (profiles, problem) = quality::profiles();
@@ -618,7 +628,9 @@ pub fn start(args: &[String]) -> Result<()> {
     serve(server, host, key, root, initial, app_window, true)
 }
 /// Operations that wait for KiCad. None of them changes which project is open.
-const LONG: [&str; 7] = [
+const LONG: [&str; 9] = [
+    "simulate",
+    "simulation_names",
     "check",
     "draft",
     "batch",
@@ -735,6 +747,8 @@ fn serve(
                     "\n",
                     include_str!("../ui/copper.js"),
                     "\n",
+                    include_str!("../ui/pours.js"),
+                    "\n",
                     include_str!("../ui/group.js"),
                     "\n",
                     include_str!("../ui/steps.js"),
@@ -748,6 +762,8 @@ fn serve(
                     include_str!("../ui/advice.js"),
                     "\n",
                     include_str!("../ui/autoroute.js"),
+                    "\n",
+                    include_str!("../ui/simulate.js"),
                     "\n",
                     include_str!("../ui/tutorial.js"),
                     "\n",
