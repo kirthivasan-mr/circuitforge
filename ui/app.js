@@ -2003,13 +2003,21 @@ async function lookForUpdate() {
   $('updateApp').title = release.version ? 'CircuitForge ' + release.version + ' is out' : '';
 }
 lookForUpdate();
+// Setup opened this window after an update.
+api('updated').then(({ version, agents_closed }) => {
+  if (!version) return;
+  $('updatedText').textContent = 'CircuitForge was updated to ' + version;
+  $('updatedAgents').textContent = agents_closed ? 'Restart your agents to connect them again.' : '';
+  $('updatedBar').hidden = false;
+}, () => {});
+$('updatedClose').onclick = () => ($('updatedBar').hidden = true);
 setInterval(lookForUpdate, 6 * 3600 * 1000);
 $('updateApp').onclick = () => {
   $('updateTitle').textContent = 'CircuitForge ' + release.version + ' is out';
   $('updateText').textContent =
     'You have ' + release.current + '. ' +
     (release.install
-      ? 'CircuitForge downloads the setup file, opens it and closes itself.'
+      ? 'CircuitForge downloads the update, restarts and opens your project again.'
       : 'This copy cannot update itself. Get the new one from the release page.');
   $('updateNotes').textContent = release.notes;
   $('updateNotes').hidden = !release.notes;
@@ -2018,7 +2026,7 @@ $('updateApp').onclick = () => {
   $('updateDlg').showModal();
 };
 $('updateLater').onclick = () => $('updateDlg').close();
-// The window closes after the download, so the dialog stays until then.
+// Setup closes the window after the download, so the dialog stays until then.
 $('updateDlg').oncancel = (e) => updating && e.preventDefault();
 $('updateNow').onclick = async () => {
   if (!release.install) {
@@ -2033,26 +2041,40 @@ $('updateNow').onclick = async () => {
     return;
   }
   const status = (text) => ($('updateStatus').textContent = text);
+  const bar = $('updateBar');
   updating = true;
   $('updateNow').disabled = $('updateLater').disabled = true;
+  bar.hidden = false;
+  bar.value = 0;
   status('Downloading…');
+  let installing = false;
   const timer = setInterval(async () => {
     try {
-      const { bytes } = await api('update_progress');
-      if (updating && bytes) status('Downloading… ' + Math.min(100, Math.round((bytes / release.bytes) * 100)) + '%');
+      const now = await api('update_progress');
+      if (!updating) return;
+      installing = now.installing;
+      if (installing) {
+        bar.removeAttribute('value'); // A moving bar: setup shows its own progress.
+        status('Installing… Windows may ask for your permission. CircuitForge then restarts by itself.');
+      } else if (now.bytes) {
+        bar.value = Math.min(100, Math.round((now.bytes / release.bytes) * 100));
+        status('Downloading… ' + bar.value + '%');
+      }
     } catch {}
-  }, 700);
+  }, 500);
   try {
+    // Setup closes CircuitForge, so an answer means that it was not installed.
+    savedView = '';
+    saveView();
     await api('update_install');
-    clearInterval(timer);
-    updating = false;
-    status('Setup is open. CircuitForge closes now.');
-    setTimeout(() => $('winClose').click(), 1500);
   } catch (e) {
+    // In a browser window the page outlives the program.
+    if (installing && e instanceof TypeError) return window.close();
     status(e.message.replace(/\.?$/, '.'));
   } finally {
     clearInterval(timer);
     updating = false;
+    bar.hidden = true;
     $('updateNow').disabled = $('updateLater').disabled = false;
   }
 };

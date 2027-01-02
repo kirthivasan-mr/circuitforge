@@ -36,7 +36,7 @@ You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or a later 10.0 version](http
 
 [CircuitForge-Windows.zip](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.12/CircuitForge-Windows.zip) is the portable version. Extract it and run `CircuitForge.exe`.
 
-From 0.4.11 on, an **Update** button shows when a newer release is out. It downloads the setup file, checks it and opens it.
+From 0.4.11 on, an **Update** button shows when a newer release is out. It downloads the setup file, checks it and opens it. Versions after 0.4.12 update with one click: setup shows only a progress bar, and CircuitForge opens again with the same project.
 
 ## Connect your agents
 

@@ -138,6 +138,7 @@
           <button id="stopCheck" hidden title="Stop now. Nothing is saved.">Cancel</button>
           <div id="followBadge" hidden><span class="pulse"></span><b id="followTitle">Agent working</b><span id="followState"></span><button id="followEnd" hidden title="Leave the agent's draft and edit the saved project">Show saved project</button></div>
           <div id="diskBadge" role="status" hidden><b>The project files changed</b><span id="diskText"></span><button id="diskReload">Reload project</button></div>
+          <div id="updatedBar" role="status" hidden><b id="updatedText"></b><span id="updatedAgents"></span><button id="updatedClose">OK</button></div>
           <div class="axes"><b>Y</b><span>X</span></div>
           <div id="scale"></div>
         </div>
@@ -337,6 +338,7 @@
       <h2 id="updateTitle"></h2>
       <p id="updateText"></p>
       <div id="updateNotes" tabindex="0" aria-label="What is new"></div>
+      <progress id="updateBar" max="100" aria-labelledby="updateStatus" hidden></progress>
       <p id="updateStatus" role="status"></p>
       <div class="ends"><button id="updateLater">Later</button><button id="updateNow" class="primary"></button></div>
     </dialog>

@@ -1,19 +1,24 @@
 //! New versions of CircuitForge. The only source is the latest published
 //! release of our own GitHub repository: drafts and pre-releases do not count.
 //! Nothing about the user or the project is sent.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     path::PathBuf,
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const REPO: &str = "kirthivasan-mr/circuitforge";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// The setup file that is being downloaded, to show how far it is.
 static PART: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// The page was told that this start follows an update.
+static TOLD: AtomicBool = AtomicBool::new(false);
 
 struct Release {
     version: String,
@@ -100,6 +105,54 @@ fn installed() -> bool {
     cfg!(windows)
         && std::env::current_exe().is_ok_and(|e| e.with_file_name("unins000.exe").is_file())
 }
+/// The same choice as when this copy was installed, so that setup does not ask:
+/// its entry is under HKEY_LOCAL_MACHINE only after an install for all users.
+#[cfg(windows)]
+fn mode() -> &'static str {
+    use std::os::windows::ffi::OsStringExt;
+    // AppId in installer/CircuitForge.iss.
+    const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8E1C5A3F-4C1B-4E7D-9B6A-CF0300000001}_is1";
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(
+            key: isize,
+            sub: *const u16,
+            name: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut u16,
+            bytes: *mut u32,
+        ) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, name) = (wide(KEY), wide("InstallLocation"));
+    let mut data = vec![0u16; 1024];
+    let mut bytes = 2048;
+    // HKEY_LOCAL_MACHINE, and only a text value.
+    let code = unsafe {
+        RegGetValueW(
+            0x8000_0002u32 as i32 as isize,
+            key.as_ptr(),
+            name.as_ptr(),
+            2,
+            std::ptr::null_mut(),
+            data.as_mut_ptr(),
+            &mut bytes,
+        )
+    };
+    let length = data.iter().position(|c| *c == 0).unwrap_or(0);
+    let place = PathBuf::from(std::ffi::OsString::from_wide(&data[..length]));
+    let here = std::env::current_exe().and_then(|e| e.with_file_name("").canonicalize());
+    if code == 0 && here.is_ok_and(|h| place.canonicalize().is_ok_and(|p| p == h)) {
+        "/ALLUSERS"
+    } else {
+        "/CURRENTUSER"
+    }
+}
+#[cfg(not(windows))]
+fn mode() -> &'static str {
+    "/CURRENTUSER"
+}
 fn folder() -> Result<PathBuf> {
     Ok(crate::active::directory()?.join("Updates"))
 }
@@ -122,16 +175,41 @@ pub fn check() -> Result<Value> {
         "install": installed() && r.setup.is_some(),
     }))
 }
-/// Bytes of the setup file that have arrived.
+/// Bytes of the setup file that have arrived, and whether setup runs now.
 pub fn progress() -> Value {
     let part = PART.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let installing = part
+        .as_ref()
+        .is_some_and(|p| p.extension().is_some_and(|e| e == "exe"));
     let bytes = part.and_then(|p| std::fs::metadata(p).ok());
-    json!({"bytes": bytes.map_or(0, |m| m.len())})
+    json!({"bytes": bytes.map_or(0, |m| m.len()), "installing": installing})
+}
+/// True when setup opened this window after an update.
+pub fn updated() -> bool {
+    std::env::args().any(|a| a == "--updated")
+}
+/// The new version, once, for the note after an update.
+pub fn finished() -> Value {
+    if !updated() || TOLD.swap(true, Ordering::Relaxed) {
+        return json!({});
+    }
+    let closed = std::env::args().any(|a| a == "--agents-closed");
+    json!({"version": CURRENT, "agents_closed": closed})
+}
+fn alone() -> Result<()> {
+    ensure!(
+        !crate::active::others(),
+        "Another CircuitForge window has a project open. Save your work there and close it, then try again"
+    );
+    Ok(())
 }
 /// Download the setup file, compare it with the checksum of the release and
-/// open it. The release is looked up again: nothing is taken from the page.
+/// run it without questions. Setup closes this program and opens the new one,
+/// so this only returns when something went wrong. The release is looked up
+/// again: nothing is taken from the page.
 pub fn install() -> Result<Value> {
     ensure!(installed(), "This copy was not installed with Setup");
+    alone()?;
     let r = newer()?.context("There is no newer release")?;
     let (size, sum) = r.setup.context("The release has no setup file")?;
     let dir = folder()?;
@@ -173,9 +251,16 @@ pub fn install() -> Result<Value> {
     if ready.is_err() {
         let _ = std::fs::remove_file(&part);
     }
-    Command::new(ready?)
-        .env_remove("CIRCUITFORGE_AI_KEY")
-        .spawn()
-        .context("Setup could not be opened")?;
-    Ok(json!({"started": r.version}))
+    let file = ready?;
+    // The download may have taken minutes.
+    alone()?;
+    *PART.lock().unwrap_or_else(|e| e.into_inner()) = Some(file.clone());
+    // Setup gives its environment to the new CircuitForge, so the AI key stays in it.
+    let status = Command::new(&file)
+        .args(["/SILENT", "/NOCANCEL", "/NORESTART", mode()])
+        .arg(format!("/UPDATE={}", std::process::id()))
+        .status();
+    *PART.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    status.context("Setup could not be opened")?;
+    bail!("The update was not installed. You still have {CURRENT}")
 }

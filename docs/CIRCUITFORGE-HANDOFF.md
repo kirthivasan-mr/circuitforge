@@ -30,6 +30,7 @@ Second user's feedback, items G1 to G8 in [FIX-LIMITS.md](FIX-LIMITS.md): edit a
 - The download is compared with the SHA-256 that GitHub gives for the file. The setup file is not signed.
 - Copies up to 0.4.10, and the first 0.4.11 build of 27 December, have no button and need one manual update.
 - **Tested by hand on 1 January 2027.** The published 0.4.11 found 0.4.12, downloaded its setup file, compared the checksum and opened Setup. The steps in Setup were not clicked through. There is no automatic test. Tests set `CIRCUITFORGE_UPDATES=off` in `tests/lab.py`.
+- **Quiet update, 2 January 2027, after 0.4.12.** `update::install` runs setup with `/SILENT /NOCANCEL /NORESTART /UPDATE=<process id>` and `/ALLUSERS` or `/CURRENTUSER`, as it was installed, and waits, so an answer to the page means that it failed. In `CircuitForge.iss`, `CloseAgentCopies` ends that window and `OpenAgain` starts the program with `--gui --updated`, or the old one with `--gui` after a failure. `active::others` refuses while another window has a project open. 0.4.12 and older still open the full Setup once. `tests/installer.py` covers the setup side.
 - The release workflow makes a draft. Publish it from **Releases** with the pencil of the draft itself: `releases/edit/vX.Y.Z` opens an empty second release without files.
 
 ## Limits found in use | 26 December 2026

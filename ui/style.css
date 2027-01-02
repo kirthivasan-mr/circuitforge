@@ -1253,6 +1253,12 @@ body.native:not(.maximized) {
   background: var(--accent-soft);
   color: var(--accent-text);
 }
+#updateBar {
+  width: 100%;
+  height: 6px;
+  margin-top: 14px;
+  accent-color: var(--accent);
+}
 #updateNotes {
   max-height: 220px;
   overflow: auto;
@@ -1723,7 +1729,8 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
   pointer-events: auto;
   padding: 3px 10px;
 }
-#diskBadge {
+#diskBadge,
+#updatedBar {
   position: absolute;
   bottom: 52px;
   left: 50%;
@@ -1739,10 +1746,16 @@ body.welcoming > header > :not(.brand, .grow, #winctl) {
   border: 1px solid #fdbf69;
   box-shadow: 0 6px 24px #0008;
 }
-#diskBadge span {
+#updatedBar {
+  bottom: 108px;
+  border-color: var(--line);
+}
+#diskBadge span,
+#updatedBar span {
   color: var(--muted);
 }
-#diskBadge button {
+#diskBadge button,
+#updatedBar button {
   white-space: nowrap;
 }
 #viewLoad {

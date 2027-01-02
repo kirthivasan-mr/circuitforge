@@ -162,6 +162,79 @@ assert (
 )
 assert bad.read_bytes() == b"{bad"
 subprocess.run([sys.executable, "tests/live_project.py", exe], check=True)
+
+
+def copies():
+    """Process ids and command lines of the programs in the test folder."""
+    found = subprocess.check_output(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "Get-CimInstance Win32_Process -Filter \"Name='CircuitForge.exe'\" |"
+            " ForEach-Object { \"$($_.ProcessId)|$($_.ExecutablePath)|$($_.CommandLine)\" }",
+        ],
+        text=True,
+    )
+    rows = [line.split("|", 2) for line in found.splitlines() if line.count("|") >= 2]
+    return {int(i): line for i, path, line in rows if Path(path) == exe}
+
+
+# An update that cannot replace a file brings the old version back.
+window = subprocess.Popen([exe, "--serve"], env=env, stdout=subprocess.PIPE)
+assert window.stdout.readline().startswith(b"http")
+with open(app / "THIRD-PARTY.txt", "rb"):
+    failed = subprocess.run(
+        [
+            root / setup.name,
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NOCLOSEAPPLICATIONS",
+            "/NORESTART",
+            "/CURRENTUSER",
+            f"/UPDATE={window.pid}",
+            f"/DIR={app}",
+            f"/LOG={root / 'failed.log'}",
+        ],
+        timeout=180,
+        env=env,
+    )
+assert failed.returncode and window.wait(5) is not None
+opened = copies()
+for pid in opened:
+    subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+(line,) = opened.values()
+assert line.endswith("--gui"), line
+print("PASS failed update opens the old version", flush=True)
+# The Update button: setup closes the window that asked and opens the new version.
+for count in (0, 1):
+    connected = [agent(exe) for _ in range(count)]
+    window = subprocess.Popen([exe, "--serve"], env=env, stdout=subprocess.PIPE)
+    assert window.stdout.readline().startswith(b"http")
+    subprocess.run(
+        [
+            root / setup.name,
+            "/SILENT",
+            "/NOCANCEL",
+            "/NORESTART",
+            "/CURRENTUSER",
+            f"/UPDATE={window.pid}",
+            f"/DIR={app}",
+            f"/LOG={root / 'update.log'}",
+        ],
+        check=True,
+        timeout=180,
+        env=env,
+    )
+    assert window.wait(5) is not None and all(p.wait(5) is not None for p in connected)
+    opened = copies()
+    try:
+        (line,) = opened.values()
+        assert line.split("--gui")[1].split() == ["--updated"] + ["--agents-closed"] * len(connected), line
+    finally:
+        for pid in opened:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
+    print("PASS quiet update with", len(connected), "agents", flush=True)
 connected = agent(exe)
 subprocess.run(
     [next(app.glob("unins*.exe")), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],

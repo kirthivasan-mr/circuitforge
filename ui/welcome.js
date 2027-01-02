@@ -45,7 +45,6 @@ function closeWelcome() {
   $('welcome').hidden = true;
   document.body.classList.remove('welcoming');
   document.querySelector('main').inert = false;
-  api('welcome', { seen: true }).catch(fail);
 }
 function newProject() {
   $('chooser').showModal();
