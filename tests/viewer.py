@@ -51,6 +51,10 @@ try:
                 headers: {'X-Session': key}});
             return [res.ok, performance.now() - start];
         }"""
+        # Hold the request for the model, so that a fast KiCad cannot end the
+        # loading before it is looked at.
+        held = []
+        page.route("**/board.glb", lambda route: held.append(route))
         started = time.monotonic()
         page.locator("#three").click()
         # Something moves while KiCad works: the step, a bar and a clock.
@@ -61,6 +65,10 @@ try:
         page.wait_for_timeout(1500)
         assert page.locator("#viewTime").inner_text() != clock, clock
         page.screenshot(path=root / "loading.png")
+        assert len(held) == 1, held
+        held[0].continue_()
+        page.unroute("**/board.glb")
+        page.wait_for_timeout(100)
         ok, ms = page.evaluate(ping, key)
         assert page.locator("#viewFit").is_disabled(), "export finished before the check"
         assert ok and ms < 400, (ok, ms)
