@@ -63,17 +63,17 @@ Setup is not digitally signed yet, so Windows may show a warning.
 - **Copper pours** can be drawn, reshaped, changed and deleted in the editor.
 - **Simulation** of the circuit at rest: voltage, current and heat of each part, compared with its ratings. It uses the ngspice that KiCad installs. Chips, MOSFETs and Zener diodes are listed, not simulated, and there are no signals over time.
 - **One-click update.** CircuitForge opens again with the same project.
-- **Workflow tests in CI.** Written, but not run on GitHub yet.
+- **Workflow tests in CI.** Each push runs 52 tests with KiCad and Chrome on GitHub.
+- **Fixes.** A window no longer gets stuck while loading, and the 3D view comes to rest quickly without a graphics card.
 
 ## 5. Open work
 
 [FIX-LIMITS.md](FIX-LIMITS.md) has every item with its priority and when it counts as done. The next ones are:
 
-1. A first green run of the workflow tests on GitHub.
-2. Release 0.4.13, so that every copy of 0.4.12 is offered the update.
-3. Tracks that steer around obstacles, labels that move with their group, and rerouting after a part changes.
-4. Datasheet facts that a person can confirm.
-5. Measurements from real boards.
+1. Release 0.4.13, so that every copy of 0.4.12 is offered the update.
+2. Tracks that steer around obstacles, labels that move with their group, and rerouting after a part changes.
+3. Datasheet facts that a person can confirm.
+4. Measurements from real boards.
 
 Later: a finer routing grid, impedance calculation, simulation plots and manufacturer models, Linux, and a signed setup.
 
