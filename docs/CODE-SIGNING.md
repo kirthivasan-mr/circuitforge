@@ -16,7 +16,7 @@ Everyone with a role must use two-factor login on GitHub and SignPath.
 
 ## How a release is made
 
-1. A version tag such as `v0.4.12` starts [release.yml](../.github/workflows/release.yml) on a computer run by GitHub.
+1. A version tag such as `v0.4.13` starts [release.yml](../.github/workflows/release.yml) on a computer run by GitHub.
 2. It checks that the tag and the version in the source agree, runs the Rust tests and builds `CircuitForge.exe` from the source code in this repository.
 3. Once signing is set up, an approver allows the signature by hand, first for the program and then for the setup that contains it.
 4. The files go into a draft release. A maintainer looks at it and publishes it.

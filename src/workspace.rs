@@ -733,9 +733,7 @@ fn serve(
                 };
                 ("text/javascript", body)
             }
-            // One file for all editor scripts. tiny_http can leave a connection
-            // unanswered when more than its four idle threads are needed at once,
-            // and the browser opens one connection per file.
+            // One file for all editor scripts, so the browser asks only once.
             (&Method::Get, "/app.js") => (
                 "text/javascript",
                 concat!(
@@ -866,4 +864,36 @@ fn serve(
         let _=req.respond(Response::from_string(body).with_header(header("Content-Type",&format!("{mime}; charset=utf-8"))).with_header(header("Cache-Control","no-store")).with_header(header("Content-Security-Policy","default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")));
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[path = "../vendor/tiny_http/src/util/task_pool.rs"]
+mod task_pool;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A page opens several connections at once and keeps them, and each holds a
+    /// thread of the web server. None may wait until another one is closed.
+    #[test]
+    fn every_connection_gets_a_thread() {
+        for round in 0..100 {
+            let pool = task_pool::TaskPool::new();
+            // Its first threads are idle now.
+            std::thread::sleep(Duration::from_millis(5));
+            let (started, running) = std::sync::mpsc::channel();
+            let close = Arc::new(std::sync::Barrier::new(9));
+            for _ in 0..8 {
+                let (started, close) = (started.clone(), close.clone());
+                pool.spawn(Box::new(move || {
+                    started.send(()).unwrap();
+                    close.wait();
+                }));
+            }
+            for i in 0..8 {
+                let begun = running.recv_timeout(Duration::from_secs(5));
+                assert!(begun.is_ok(), "round {round}: {i} of 8 connections run");
+            }
+            close.wait();
+        }
+    }
 }

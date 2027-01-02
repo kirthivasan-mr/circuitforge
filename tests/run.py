@@ -126,6 +126,9 @@ with ThreadPoolExecutor(options.jobs) as pool:
 bad = [r for r in results if r[1] != 0]
 for name, code, _ in bad:
     text = (LOGS / f"{name}.log").read_text(encoding="utf8", errors="replace")
-    print(f"\n=== {name}: {code}\n" + "\n".join(text.splitlines()[-40:]))
+    lines = text.splitlines()
+    # The end of a long trace says what went wrong, the part before it where.
+    where = [x for x in lines[:-40] if "tests\\" in x or "tests/" in x or not x.startswith(" ")]
+    print(f"\n=== {name}: {code}\n" + "\n".join([x[:300] for x in where[-20:]] + lines[-40:]))
 print(f"\n{len(results) - len(bad)} of {len(results)} tests passed in {time.monotonic() - start:.0f} s")
 sys.exit(1 if bad else 0)

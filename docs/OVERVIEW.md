@@ -1,6 +1,6 @@
 # CircuitForge | Project overview
 
-**Released:** 0.4.12, 1 January 2027 · **Source:** newer than the release, see section 4 · **Updated:** 2 January 2027
+**Version:** 0.4.13 · **Updated:** 2 January 2027
 **Technology:** Rust engine, JavaScript and HTML Canvas editor in a native WebView2 window, KiCad 10 command-line tools, MCP
 
 CircuitForge is an application for designing electronics. Engineers and AI agents work on the same KiCad project, each change is checked with KiCad's rules, and every save can be undone.
@@ -57,23 +57,22 @@ CircuitForge runs on 64-bit Windows 10 and 11 with KiCad 10.0.8 or a later 10.0 
 
 Setup is not digitally signed yet, so Windows may show a warning.
 
-## 4. Done in source, not released yet
+## 4. New in 0.4.13
 
-- **Autoroute button** with progress and cancel. In 0.4.12 the autorouter needs an agent.
+- **Autoroute button** with progress and cancel. Before, the autorouter needed an agent.
 - **Copper pours** can be drawn, reshaped, changed and deleted in the editor.
 - **Simulation** of the circuit at rest: voltage, current and heat of each part, compared with its ratings. It uses the ngspice that KiCad installs. Chips, MOSFETs and Zener diodes are listed, not simulated, and there are no signals over time.
 - **One-click update.** CircuitForge opens again with the same project.
-- **Workflow tests in CI.** Written, but not run on GitHub yet.
+- **Workflow tests in CI.** Each push runs 52 tests with KiCad and Chrome on GitHub.
+- **Fixes.** A window no longer gets stuck while loading, and the 3D view comes to rest quickly without a graphics card.
 
 ## 5. Open work
 
 [FIX-LIMITS.md](FIX-LIMITS.md) has every item with its priority and when it counts as done. The next ones are:
 
-1. A first green run of the workflow tests on GitHub.
-2. Release 0.4.13, so that every copy of 0.4.12 is offered the update.
-3. Tracks that steer around obstacles, labels that move with their group, and rerouting after a part changes.
-4. Datasheet facts that a person can confirm.
-5. Measurements from real boards.
+1. Tracks that steer around obstacles, labels that move with their group, and rerouting after a part changes.
+2. Datasheet facts that a person can confirm.
+3. Measurements from real boards.
 
 Later: a finer routing grid, impedance calculation, simulation plots and manufacturer models, Linux, and a signed setup.
 

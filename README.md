@@ -14,7 +14,9 @@ Rust engine · native Windows app · KiCad 10 files · works with Claude, Codex,
 - **Work with AI agents.** Ask for a board, and the agent draws the schematic, places the parts and routes them in the project you have open. You see each step live, and you can undo its work.
 - **Get readable schematics.** Agents draw each function as its own titled block, with power symbols and net flags, inside the KiCad sheet.
 - **Follow the datasheet.** The agent records pins, supply range and required parts of each chip with their source. CircuitForge compares the schematic with them.
-- **Route automatically.** A built-in Rust router for 2, 4, 6 or 8 copper layers with net classes, ground pours and power planes. It moves tracks that are in the way.
+- **Route automatically.** A built-in Rust router for 2, 4, 6 or 8 copper layers with net classes, ground pours and power planes. It moves tracks that are in the way. Start it with the **Autoroute** button or through an agent.
+- **Draw copper pours.** Draw a ground or power area, reshape it and change its settings. KiCad fills it.
+- **Simulate the circuit at rest.** See the voltage, current and heat of each part, compared with its ratings.
 - **Review the finished board.** Track current, heat, spacing by voltage and hole sizes are checked with rules from IPC-2221. Many findings come with a ready fix, such as vias that join a cut ground pour.
 - **Check with KiCad.** KiCad's DRC and ERC run on a copy before each save. You can save unfinished work: errors and open connections are listed, and only the manufacturing files need a clean board.
 - **View in 3D** with colours like KiCad's viewer.
@@ -30,13 +32,13 @@ CircuitForge is in active development. Passing the checks does not prove that a 
 
 You need 64-bit Windows 10 or 11 and [KiCad 10.0.8 or a later 10.0 version](https://www.kicad.org/download/) with its standard libraries.
 
-1. Download [CircuitForge-Setup-0.4.12.exe](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.12/CircuitForge-Setup-0.4.12.exe) and run it. Setup lists the coding agents it finds and connects the ticked ones.
+1. Download [CircuitForge-Setup-0.4.13.exe](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.13/CircuitForge-Setup-0.4.13.exe) and run it. Setup lists the coding agents it finds and connects the ticked ones.
 2. Restart those agents.
 3. Open CircuitForge. The first time, a short introduction shows how it works and how agents connect. Then choose **New project** or **Open existing project**.
 
-[CircuitForge-Windows.zip](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.12/CircuitForge-Windows.zip) is the portable version. Extract it and run `CircuitForge.exe`.
+[CircuitForge-Windows.zip](https://github.com/kirthivasan-mr/circuitforge/releases/download/v0.4.13/CircuitForge-Windows.zip) is the portable version. Extract it and run `CircuitForge.exe`.
 
-From 0.4.11 on, an **Update** button shows when a newer release is out. It downloads the setup file, checks it and opens it. Versions after 0.4.12 update with one click: setup shows only a progress bar, and CircuitForge opens again with the same project.
+From 0.4.11 on, an **Update** button shows when a newer release is out. It downloads the setup file and checks it. Up to 0.4.12 it then opens the setup, which you click through once. From 0.4.13 on, the update runs by itself: setup shows only a progress bar, and CircuitForge opens again with the same project.
 
 ## Connect your agents
 
@@ -48,6 +50,15 @@ Click **Connect agents**, leave the ones you want ticked and click **Connect**. 
 Then ask your agent something like *"Build a USB-C powered LED circuit in CircuitForge and route it."* See the [agent guide](docs/PHASE2.md) for the tools.
 
 ## What is new
+
+**0.4.13**: autorouting, copper pours and a first circuit simulation in the editor.
+
+- **Autoroute…** routes the open connections without an agent. It shows its progress and can be cancelled, and you check the result before you save it.
+- **Pour…** draws a copper area for a net such as GND. Saved pours can be reshaped, changed and deleted.
+- The **Simulation** tab calculates the circuit at rest with KiCad's ngspice and reports parts over their rating, reversed LEDs and short circuits. Chips are listed, not simulated.
+- Updates after this one run by themselves, and CircuitForge opens again with the same project.
+- A window no longer gets stuck while loading, which happened now and then.
+- The 3D view comes to rest quickly on computers without a graphics card.
 
 **0.4.12**: imported parts and footprints can be changed, and the editor helps with noise and tidy text.
 
@@ -116,7 +127,8 @@ Then ask your agent something like *"Build a USB-C powered LED circuit in Circui
 - **Flipping.** Parts with dimensions, tables, images or custom pad stacks have to be flipped in KiCad. Tracks do not follow a flipped part.
 - **Tracks.** Dragging shows where copper gets too close, but does not avoid it. Curved tracks can only be deleted.
 - **Schematic.** New parts go on the root sheet or on a sheet used once directly below it. Deeper and repeated sheets have limited editing.
-- **Current and heat** figures are estimates from the loads you or the agent state. There is no thermal or SPICE simulation.
+- **Current and heat** figures are estimates from the loads you or the agent state. There is no thermal simulation.
+- **Simulation.** Only the circuit at rest, with simple models: no signals over time. Chips, MOSFETs and Zener diodes are not simulated. State what they take or give.
 - **Platforms.** CircuitForge is made for Windows. Linux is planned next. The command line and MCP server of an earlier version have run there.
 - **Cut pours.** The ready fix joins the pieces where a via or a short track fits. Other places are named, and you or the agent have to make room there.
 - **Updates.** The **Update** button needs a copy installed with the setup. The portable version opens the release page.
@@ -131,12 +143,11 @@ cargo build --release --locked
 cargo test --release --locked --workspace
 ```
 
-The program is `target/release/circuitforge.exe`. The workflow tests also need KiCad 10, Chrome, Python 3.11 or later and `pip install playwright`. They make temporary projects in `.lab` and delete them when the test passes (set `CIRCUITFORGE_KEEP_LAB=1` to keep them):
+The program is `target/release/circuitforge.exe`. The workflow tests also need KiCad 10, Chrome, Python 3.11 or later and `pip install playwright`. They make temporary projects in `.lab` and delete them when the test passes (set `CIRCUITFORGE_KEEP_LAB=1` to keep them). Run all of them, or name some:
 
 ```powershell
-mkdir .lab
-python tests/mcp.py target/release/circuitforge.exe
-python tests/part_tracks_ui.py target/release/circuitforge.exe
+python tests/run.py
+python tests/run.py mcp part_tracks_ui
 ```
 
 Release files are built on GitHub by [release.yml](.github/workflows/release.yml), see the [code signing policy](docs/CODE-SIGNING.md). To package one on your computer, run `python tests/package.py target/release/circuitforge.exe` and then `python tests/installer.py` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)).

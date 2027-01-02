@@ -64,7 +64,7 @@
     <li><b>Wire the circuit</b><p>Click Wire, then a pin, then the pin to join it to. Battery + goes to the resistor, the resistor to LED pin 2, and LED pin 1 back to battery −.</p></li>
     <li><b>Save the schematic</b><p>KiCad checks the circuit and lists any errors.</p></li>
     <li><b>Create the board</b><p>Show the PCB and click Create layout. Each symbol becomes a real part.</p></li>
-    <li><b>Route the tracks</b><p>Thin lines show which pads belong together. Click Route, then one pad, then the other.</p></li>
+    <li><b>Route the tracks</b><p>Thin lines show which pads belong together. Click Route, then one pad, then the other. Or click Autoroute and let CircuitForge do it.</p></li>
     <li><b>Check and save the board</b><p>If something is wrong, the message says what and where.</p></li>
     <li><b>Look at it in 3D</b><p>Drag to turn the board.</p></li>
   </ol>
@@ -92,7 +92,8 @@
     <li><b>Automatic placement.</b> Up to 200 parts.</li>
     <li><b>Flipping.</b> Tracks don’t follow a part that you flip to the other side.</li>
     <li><b>Schematic.</b> Deeply nested and repeated sheets have limited editing.</li>
-    <li><b>Current and heat.</b> Estimates from the loads you state. There is no thermal or SPICE simulation.</li>
+    <li><b>Current and heat.</b> Estimates from the loads you state. There is no thermal simulation.</li>
+    <li><b>Simulation.</b> Only the circuit at rest. Chips are listed, not simulated.</li>
     <li><b>Platforms.</b> Windows only. Linux is planned next.</li>
   </ul>
   <p>The <a href="https://github.com/kirthivasan-mr/circuitforge#known-limits">full list</a> is in the readme.</p>
@@ -100,11 +101,11 @@
 <section id="questions"><h2>Questions</h2>
   <div>
   <details><summary>Is it free?</summary><p>Yes. CircuitForge is open source under the GNU General Public License. Your agent may need its own plan with its provider.</p></details>
-  <details><summary>Do I need an agent?</summary><p>No. You can draw, place, route by hand, check and export without one. The autorouter is started through an agent, because the editor has no button for it.</p></details>
+  <details><summary>Do I need an agent?</summary><p>No. You can draw, place, route, check and export without one. The Autoroute button routes the open connections for you.</p></details>
   <details><summary>Can I still use KiCad on the project?</summary><p>Yes. The files are normal KiCad files. When they change on disk, CircuitForge reloads them and keeps your unsaved edits.</p></details>
   <details><summary>Can an agent break my design?</summary><p>It can make mistakes, as anyone can. Its work is checked before it’s saved, you see each step, and you can undo it.</p></details>
   <details><summary>Can I order a board as soon as the checks pass?</summary><p>Review it first. The checks find rule violations. They don’t prove that the circuit does what you want or that every part fits.</p></details>
-  <details><summary>How do updates work?</summary><p>An Update button appears when a newer release is out. It downloads the setup, compares it with the published checksum and opens it. The portable version opens the releases page.</p></details>
+  <details><summary>How do updates work?</summary><p>An Update button appears when a newer release is out. It downloads the setup and compares it with the published checksum. From version 0.4.13 on, CircuitForge then updates by itself and opens your project again. The portable version opens the releases page.</p></details>
   </div>
 </section>
 </div></main>
