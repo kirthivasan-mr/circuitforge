@@ -80,6 +80,21 @@ pub fn last() -> Option<(PathBuf, Value)> {
         view.map_or(Value::Null, |v| v["sheet"].clone()),
     ))
 }
+/// True while another CircuitForge window has a project open.
+pub fn others() -> bool {
+    let own = SESSION.get().map(|s| s.0.as_str());
+    let Ok(files) = directory().and_then(|d| Ok(fs::read_dir(d)?)) else {
+        return false;
+    };
+    files.flatten().any(|f| {
+        let name = f.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with("session-")
+            && Some(&*name) != own
+            && fs::File::open(f.path())
+                .is_ok_and(|f| matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock)))
+    })
+}
 /// Remember which sheet is shown, or null for the board.
 pub fn save_view(p: &Project, sheet: &Value) -> Result<()> {
     let dir = directory()?;

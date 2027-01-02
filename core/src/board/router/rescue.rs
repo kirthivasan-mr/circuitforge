@@ -98,6 +98,9 @@ pub(super) struct Rescue<'a> {
     pub stamp_one: &'a Stamp<'a>,
     /// The widest reach of any stamp, in tiles.
     pub reach: usize,
+    /// For the progress: all connections of the run, and open ones that are not links.
+    pub total: usize,
+    pub planes_open: usize,
     /// Cells of the narrow pieces that belong to a path.
     pub necks: &'a (dyn Fn(&[usize]) -> Vec<usize> + Sync),
 }
@@ -488,6 +491,7 @@ impl Rescue<'_> {
                 best = (edges.clone(), paths.clone());
                 let mut all = shared.lock().unwrap();
                 if missing < all.0 {
+                    watch::show("Making room", missing + self.planes_open, self.total);
                     *all = State(missing, edges.clone(), paths.clone())
                 }
                 (progress, turn) = (out.searches, out.searches);

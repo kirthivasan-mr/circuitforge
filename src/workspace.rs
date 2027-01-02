@@ -249,6 +249,7 @@ pub fn install_root() -> Result<PathBuf> {
     })
 }
 /// Marks that this user has seen the introduction. Setup removes it on uninstall.
+/// A file, because the page's own storage is lost with each session's port.
 const WELCOMED: &str = "welcome-seen";
 /// Open the project of the last session, on the sheet that was shown.
 fn reopen(file: &Path, sheet: Value, p: &mut Option<Project>) -> Result<Value> {
@@ -275,7 +276,14 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
             // A second tab or refresh must not reset a live follower to the launch board.
             "default" if let Some(current) = p.as_ref() => return current.scene(),
             "default" if initial.is_empty() => {
-                let welcome = !crate::active::directory()?.join(WELCOMED).exists();
+                // Once per user: shown counts as seen, however the window is closed.
+                let dir = crate::active::directory()?;
+                let first = !dir.join(WELCOMED).exists();
+                if first {
+                    std::fs::create_dir_all(&dir)?;
+                    std::fs::write(dir.join(WELCOMED), "")?;
+                }
+                let welcome = first && !crate::update::updated();
                 let empty = json!({"empty":true,"welcome":welcome});
                 // Go on where the user stopped. Only the first start asks.
                 let Some((file, sheet)) = crate::active::last().filter(|_| !welcome) else {
@@ -377,17 +385,14 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
         return Ok(json!({"saved": dest}));
     }
     if op == "welcome" {
-        // The page's own storage is lost with each session's port, so keep a file.
-        if v["seen"] == true {
-            let dir = crate::active::directory()?;
-            std::fs::create_dir_all(&dir)?;
-            std::fs::write(dir.join(WELCOMED), "")?;
-        }
         let kicad = !cfg!(windows) || crate::project::cli().is_file();
         return Ok(json!({"kicad":kicad}));
     }
     if op == "update_progress" {
         return Ok(crate::update::progress());
+    }
+    if op == "updated" {
+        return Ok(crate::update::finished());
     }
     if op == "agents" {
         return Ok(json!({"agents":crate::agents::list()?}));
@@ -510,6 +515,16 @@ fn action(root: &Path, p: &mut Option<Project>, initial: &str, v: Value) -> Resu
                 &list("outputs"),
             )
         }
+        "simulate" => project.simulate(
+            v["revision"].as_str().context("revision required")?,
+            match &v["conditions"] {
+                Value::Null => None,
+                c => Some(serde_json::from_value(c.clone())?),
+            },
+        ),
+        "simulation_names" => {
+            project.simulation_names(v["revision"].as_str().context("revision required")?)
+        }
         "fab_profiles" => {
             use crate::project::quality;
             let (profiles, problem) = quality::profiles();
@@ -613,7 +628,9 @@ pub fn start(args: &[String]) -> Result<()> {
     serve(server, host, key, root, initial, app_window, true)
 }
 /// Operations that wait for KiCad. None of them changes which project is open.
-const LONG: [&str; 7] = [
+const LONG: [&str; 9] = [
+    "simulate",
+    "simulation_names",
     "check",
     "draft",
     "batch",
@@ -730,6 +747,8 @@ fn serve(
                     "\n",
                     include_str!("../ui/copper.js"),
                     "\n",
+                    include_str!("../ui/pours.js"),
+                    "\n",
                     include_str!("../ui/group.js"),
                     "\n",
                     include_str!("../ui/steps.js"),
@@ -741,6 +760,10 @@ fn serve(
                     include_str!("../ui/footprint.js"),
                     "\n",
                     include_str!("../ui/advice.js"),
+                    "\n",
+                    include_str!("../ui/autoroute.js"),
+                    "\n",
+                    include_str!("../ui/simulate.js"),
                     "\n",
                     include_str!("../ui/tutorial.js"),
                     "\n",
@@ -769,9 +792,17 @@ fn serve(
                 if matches!(op, "update" | "update_install") {
                     last = Instant::now();
                     let (install, running) = (op == "update_install", exports.clone());
+                    let project = project.clone().filter(|_| install);
                     std::thread::spawn(move || {
                         let _running = running;
                         let body = if install {
+                            // The new version opens what this window shows, not what
+                            // another one opened later.
+                            if let Some(p) = &project
+                                && let Ok(scene) = p.scene()
+                            {
+                                let _ = crate::active::publish(p, &scene["revision"]);
+                            }
                             crate::update::install()
                         } else {
                             crate::update::check()
@@ -804,6 +835,8 @@ fn serve(
                             })
                             .unwrap_or_else(|e| json!({"error":format!("{e:#}")}))
                             .to_string();
+                        // A late cancel must not stop what comes next.
+                        crate::project::begin();
                         let _ = req.respond(
                             Response::from_string(body)
                                 .with_header(header(

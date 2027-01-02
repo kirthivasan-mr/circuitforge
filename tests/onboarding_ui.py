@@ -104,7 +104,8 @@ def first_run(page):
             page.click("#welcomeNext")
     page.click("#prompts button >> nth=0")
     expect(page.locator("#promptCopied")).to_contain_text("Copied")
-    assert not marker.exists()
+    # Shown counts as seen: closing the window here must not bring it back.
+    assert marker.exists()
     page.click("#welcomeNext")
     # The last button leads to a new project.
     expect(page.locator("#projectName")).to_be_focused()

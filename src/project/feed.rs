@@ -302,7 +302,7 @@ pub fn summarize(tool: &str, args: &Value, data: &Value) -> Value {
             e["removed"] = json!(removed);
             e["moves"] = json!(args["moves"].as_array().map_or(0, |a| a.len()));
             e["copper"] = json!(
-                ["remove", "tracks", "vias"]
+                ["remove", "tracks", "vias", "zones"]
                     .iter()
                     .filter_map(|k| args["copper"][k].as_array())
                     .map(Vec::len)

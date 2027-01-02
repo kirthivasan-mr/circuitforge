@@ -8,13 +8,16 @@ use std::collections::BTreeSet;
 #[derive(Serialize, Deserialize, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct CopperEdit {
-    /// UUIDs of saved segments, arcs or vias.
+    /// UUIDs of saved segments, arcs, vias or pours.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remove: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<TrackEdit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vias: Vec<ViaEdit>,
+    /// Changes of saved pours. New ones are added with `zones` of a draft.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<super::ZoneEdit>,
 }
 /// With `id`, change the given fields of a saved segment. Without it, add one.
 #[derive(Serialize, Deserialize, Debug, Default)]
@@ -49,7 +52,7 @@ pub struct ViaEdit {
 
 impl CopperEdit {
     pub fn len(&self) -> usize {
-        self.remove.len() + self.tracks.len() + self.vias.len()
+        self.remove.len() + self.tracks.len() + self.vias.len() + self.zones.len()
     }
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -66,7 +69,7 @@ pub(super) fn fixed_ids<'a>(n: &Node<'a>) -> BTreeSet<&'a str> {
         .flat_map(|m| (1..m.kids.len()).map(move |i| m.arg(i)));
     n.kids
         .iter()
-        .filter(|v| matches!(v.tag(), "segment" | "arc" | "via") && locked(v))
+        .filter(|v| matches!(v.tag(), "segment" | "arc" | "via" | "zone") && locked(v))
         .map(|v| v.field("uuid"))
         .chain(members)
         .collect()
@@ -100,16 +103,22 @@ pub fn edit_copper(
         let mut found = n.kids.iter().filter(|v| v.field("uuid") == id);
         let v = found
             .next()
-            .filter(|v| matches!(v.tag(), "segment" | "arc" | "via"))
-            .with_context(|| format!("no saved track or via {id}"))?;
+            .filter(|v| matches!(v.tag(), "segment" | "arc" | "via" | "zone"))
+            .with_context(|| format!("no saved track, via or pour {id}"))?;
         ensure!(found.next().is_none(), "ambiguous copper ID {id}");
         ensure!(
             !fixed.contains(id),
-            "track or via {id} is locked or grouped"
+            "{} {id} is locked or grouped",
+            if v.tag() == "zone" {
+                "pour"
+            } else {
+                "track or via"
+            }
         );
         Ok(v)
     };
     let mut patches = vec![];
+    let mut pours: super::edit::Patches = vec![];
     let mut extra = String::new();
     let mut set = |v: &Node, key: &str, value: String| -> Result<()> {
         let f = v
@@ -224,9 +233,20 @@ pub fn edit_copper(
             mm(xy), number(size), number(drill), n.net_token(net, "via")?, uuid()?
         ));
     }
-    for id in &edit.remove {
-        patches.push((find(id)?.r.clone(), String::new()));
+    for t in &edit.zones {
+        let v = find(&t.id)?;
+        ensure!(v.tag() == "zone", "{} is not a pour", t.id);
+        pours.extend(super::zone::patches(&n, v, t)?);
     }
+    for id in &edit.remove {
+        let v = find(id)?;
+        ensure!(
+            v.tag() != "zone" || v.all("keepout").next().is_none(),
+            "rule area {id} can only be removed in KiCad"
+        );
+        pours.push((v.r.clone(), String::new()));
+    }
+    patches.extend(pours);
     let end = n.r.end - 1;
     patches.push((end..end, extra));
     apply(s, patches)

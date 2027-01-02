@@ -70,7 +70,8 @@ pub fn scene(s: &str) -> Result<Value> {
  let name=if v.field("net_name").is_empty(){net(v)}else{v.field("net_name").to_string()};
  for f in v.all("filled_polygon"){if let Some(mut g)=graphic(f){g["net"]=json!(name);g["island"]=json!(f.all("island").any(|k|k.arg(1)!="no"));zones.push(g)}}
  let layers:Vec<_>=v.all("layer").chain(v.all("layers")).flat_map(|l|(1..l.kids.len()).map(move|i|l.arg(i))).collect();
- for p in v.all("polygon"){if let Some(mut g)=graphic(p){g["kind"]=json!("poly");g["layers"]=json!(layers);g["layer"]=json!(layers.first().copied().unwrap_or(""));g["net"]=json!(name);g["id"]=json!(v.field("uuid"));g["filled"]=json!(v.all("filled_polygon").next().is_some());outlines.push(g)}}
+ let held=if fixed(v){Err("This pour is locked or grouped. Change it in KiCad.".to_owned())}else{zone::settings(&n,v).map_err(|e|e.to_string())};
+ for p in v.all("polygon"){if let Some(mut g)=graphic(p){g["kind"]=json!("poly");g["layers"]=json!(layers);g["layer"]=json!(layers.first().copied().unwrap_or(""));g["net"]=json!(name);g["id"]=json!(v.field("uuid"));g["filled"]=json!(v.all("filled_polygon").next().is_some());match &held{Ok(s)=>g["settings"]=json!(s),Err(e)=>g["held"]=json!(e)};outlines.push(g)}}
  },
  _=>if let Some(g)=graphic(v){art.push(g)}
  }

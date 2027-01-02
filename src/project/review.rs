@@ -33,6 +33,8 @@ struct State {
     /// Revisions reviewed for the current task, oldest first.
     rounds: Vec<String>,
     last_ms: u64,
+    /// Supplies, loads and switches for the simulation.
+    conditions: board::Conditions,
 }
 fn now() -> Result<u64> {
     Ok(std::time::SystemTime::now()
@@ -112,12 +114,13 @@ fn sort_findings(v: &Value) -> (Vec<Value>, Vec<Value>) {
     );
     (join(todo), notes)
 }
-/// What can damage the board or stop it from working comes first. Many findings
-/// of one kind become one item, so they do not hide the others.
-fn join(mut todo: Vec<Value>) -> Vec<Value> {
-    const FIRST: [&str; 9] = [
+/// What can damage the board or stop it from working comes first.
+fn order(todo: &mut [Value]) {
+    const FIRST: [&str; 11] = [
         "unrouted",
         "drc",
+        "short_circuit",
+        "reversed",
         "split_pour",
         "over_rating",
         "hot_part",
@@ -126,12 +129,16 @@ fn join(mut todo: Vec<Value>) -> Vec<Value> {
         "few_vias",
         "thermal_vias",
     ];
+    todo.sort_by_key(|t| {
+        let at = FIRST.iter().position(|f| t["kind"] == *f);
+        at.unwrap_or(FIRST.len())
+    });
+}
+/// Many findings of one kind become one item, so they do not hide the others.
+fn join(mut todo: Vec<Value>) -> Vec<Value> {
     const MANY: usize = 5;
     let kind = |v: &Value| v["kind"].as_str().unwrap_or_default().to_owned();
-    todo.sort_by_key(|t| {
-        let k = kind(t);
-        FIRST.iter().position(|f| *f == k).unwrap_or(FIRST.len())
-    });
+    order(&mut todo);
     let mut out: Vec<Value> = vec![];
     for item in &todo {
         let k = kind(item);
@@ -187,11 +194,22 @@ impl Project {
     pub(super) fn facts(&self) -> std::collections::BTreeMap<String, board::Facts> {
         self.review_state().facts
     }
-    /// The facts against the saved schematic. Empty for a board without one.
-    fn saved_datasheets(&self, revision: &str, loads: &board::Loads) -> Result<Value> {
+    pub(super) fn conditions(&self) -> board::Conditions {
+        self.review_state().conditions
+    }
+    pub(super) fn keep_conditions(&self, new: &board::Conditions) -> Result<()> {
+        let mut state = self.review_state();
+        if state.conditions != *new {
+            state.conditions = new.clone();
+            self.save_review(&state)?;
+        }
+        Ok(())
+    }
+    /// The nets of the saved schematic. None for a board without one.
+    pub(super) fn saved_netlist(&self, revision: &str) -> Result<Option<board::Netlist>> {
         let sch = Path::new(&self.name).with_extension("kicad_sch");
         if !self.root.join(&sch).is_file() {
-            return Ok(json!({}));
+            return Ok(None);
         }
         fs::create_dir_all(&self.store)?;
         // KiCad works on a copy.
@@ -199,7 +217,14 @@ impl Project {
         let base = temp.path().join("base");
         fs::create_dir(&base)?;
         ensure!(tree(&self.root, Some(&base))? == revision, CHANGED);
-        self.datasheets(temp.path(), &base.join(sch), loads)
+        netlist(temp.path(), &base.join(sch)).map(Some)
+    }
+    /// The facts against the saved schematic. Empty for a board without one.
+    fn saved_datasheets(&self, revision: &str, loads: &board::Loads) -> Result<Value> {
+        Ok(match self.saved_netlist(revision)? {
+            Some(list) => board::datasheet_review(&list, &self.facts(), loads),
+            None => json!({}),
+        })
     }
     /// Keep what the datasheets say and compare it with the saved schematic. An
     /// entry replaces the earlier one for its part, null removes it.
@@ -265,8 +290,24 @@ impl Project {
                 text("pin"), text("name"), parts.join(", "), text("type"), text("library_type"), text("symbol")
             )}));
         }
-        let sheets = self.saved_datasheets(revision, &state.loads)?;
+        let list = self.saved_netlist(revision)?;
+        let sheets = list.as_ref().map_or(json!({}), |l| {
+            board::datasheet_review(l, &state.facts, &state.loads)
+        });
+        // A circuit that cannot be calculated is no fault of the board.
+        let simulation = match list.map(|l| spice::calculate(&l, &state.conditions)) {
+            Some(Ok(mut v)) => {
+                todo.extend(v["findings"].as_array().cloned().unwrap_or_default());
+                for key in ["nets", "parts", "findings"] {
+                    v.as_object_mut().unwrap().remove(key);
+                }
+                v
+            }
+            Some(Err(e)) => json!({"problem":format!("{e:#}")}),
+            None => Value::Null,
+        };
         todo.extend(sheets["findings"].as_array().cloned().unwrap_or_default());
+        order(&mut todo);
         let total = todo.len();
         todo.truncate(40);
         let mut marks = vec![];
@@ -291,7 +332,7 @@ impl Project {
         Ok(json!({
             "revision":revision,"status":status,"fix_rounds_done":done,"max_fix_rounds":MAX_FIXES,
             "todo":todo,"todo_total":total,"notes":notes,"unrouted":v["unrouted"],
-            "missing":missing,"loads":v["loads"],"marks_mm":marks,"next":next,
+            "missing":missing,"loads":v["loads"],"simulation":simulation,"marks_mm":marks,"next":next,
             "look_for":["power tracks that get thin or squeeze through a gap","long detours, sharp corners and tracks crowding pads","single vias on power or ground paths","small or cut-up copper around parts that get warm","ground areas joined only by a thin strip"],
             "note":quality::NOTICE
         }))

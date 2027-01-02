@@ -101,7 +101,7 @@ fn tune(
                 continue;
             }
             for offset in (6..=n - span - 6).step_by(3) {
-                ensure!(Instant::now() < deadline, "length tuning timeout");
+                ensure!(!late(deadline), "length tuning timeout");
                 let a = start + offset;
                 for side in [-1, 1] {
                     let perp = side * if step.abs() == 1 { g.w as isize } else { 1 };
@@ -287,10 +287,7 @@ impl Planner<'_> {
             }
             for shift in [0, 50, -50, 100, -100, 150, -150] {
                 for side in [-1, 1] {
-                    ensure!(
-                        Instant::now() < self.search.deadline,
-                        "pair routing timeout"
-                    );
+                    ensure!(!late(self.search.deadline), "pair routing timeout");
                     let Some(plus) = trunk(g, ends, layer, pitch, spread, side, shift) else {
                         continue;
                     };

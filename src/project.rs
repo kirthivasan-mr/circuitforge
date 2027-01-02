@@ -7,9 +7,11 @@ pub mod examples;
 mod feed;
 mod import;
 mod kicad;
+mod spice;
 pub use feed::{reasons, summarize};
+use kicad::{CANCELLED, check_board, kicad, newer_kicad, run_kicad, supported};
 pub use kicad::{begin, cancel, cli, progress};
-use kicad::{check_board, kicad, newer_kicad, run_kicad, supported};
+pub use spice::serve as spice;
 mod live;
 mod manufacturing;
 mod model3d;
@@ -480,6 +482,16 @@ pub struct Project {
     root: PathBuf,
     name: String,
     store: PathBuf,
+}
+/// The nets and parts of a schematic as KiCad resolves them.
+fn netlist(dir: &Path, sch: &Path) -> Result<board::Netlist> {
+    let out = dir.join("facts.net");
+    kicad(
+        sch,
+        &out,
+        &["sch", "export", "netlist", "--format", "kicadsexpr"],
+    )?;
+    board::resolved(&fs::read_to_string(out)?)
 }
 impl Project {
     pub fn new(path: &str) -> Result<Self> {
@@ -993,14 +1005,8 @@ impl Project {
     }
     /// The stated datasheet facts against a schematic.
     fn datasheets(&self, dir: &Path, sch: &Path, loads: &board::Loads) -> Result<Value> {
-        let out = dir.join("facts.net");
-        kicad(
-            sch,
-            &out,
-            &["sch", "export", "netlist", "--format", "kicadsexpr"],
-        )?;
-        let netlist = board::resolved(&fs::read_to_string(out)?)?;
-        Ok(board::datasheet_review(&netlist, &self.facts(), loads))
+        let list = netlist(dir, sch)?;
+        Ok(board::datasheet_review(&list, &self.facts(), loads))
     }
     fn populate(
         &self,
@@ -1778,6 +1784,8 @@ impl Project {
                 && tree(&candidate, None)? == digest,
             CHANGED
         );
+        // Cancelled after the last KiCad run.
+        ensure!(!board::router::stopped(), CANCELLED);
         let ticket = json!({"outline":board,"accept":accept,"not_placed":left_out,"fab_profile":fab_profile,"autoroute":autoroute,"routed_vias":routed_vias,"sync_pcb":sync_pcb,"layout":layout,"placements":placements,"moves":moves,"sheets":sheets,"routes":routes,"copper":copper_edit,"zones":zones,"straighten":straighten,"attempt":dir.file_name().unwrap().to_str(),"project":self.root,"board":self.name,"revision":revision,"digest":digest,"id":id,"xy_nm":xy,"validation":check});
         let bytes = serde_json::to_vec(&ticket)?;
         let tx = hash(&bytes);

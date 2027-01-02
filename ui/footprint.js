@@ -49,7 +49,7 @@ function changeFootprint() {
   if (part.locked) return say(part.ref + ' is locked. Unlock it in KiCad first.');
   if (generated) return say('Save the new layout first. Then the footprint can be replaced.');
   const placed = parts.some((p) => p.ref === part.ref);
-  if (placed && (routes.length || edits().length || copperCount())) return say('Save or discard your board edits first. Then replace the footprint.');
+  if (placed && (routes.length || edits().length || copperCount() || pourCount())) return say('Save or discard your board edits first. Then replace the footprint.');
   let pick = null;
   title.textContent = 'Footprint of ' + part.ref;
   now.textContent = 'Now ' + (part.footprint || 'none') + '.';

@@ -100,11 +100,11 @@ Source: "..\docs\PHASE2.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\PRIVACY.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\CODE-SIGNING.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 ; Samples only: never test stores, locks, editor state or exported copies.
-Source: "..\samples\Blank\*"; DestDir: "{app}\samples\Blank"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
-Source: "..\samples\Examples\*"; DestDir: "{app}\samples\Examples"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
-Source: "..\target\installer-samples\Divider\*"; DestDir: "{app}\samples\Divider"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
-Source: "..\target\installer-samples\Probe\*"; DestDir: "{app}\samples\Probe"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
-Source: "..\target\installer-samples\TinyTapeout\*"; DestDir: "{app}\samples\TinyTapeout"; Excludes: "*.lck,*.kicad_prl,.circuitforge"; Flags: recursesubdirs ignoreversion
+Source: "..\samples\Blank\*"; DestDir: "{app}\samples\Blank"; Excludes: "*.lck,*.kicad_prl,.circuitforge,.history,*-backups"; Flags: recursesubdirs ignoreversion
+Source: "..\samples\Examples\*"; DestDir: "{app}\samples\Examples"; Excludes: "*.lck,*.kicad_prl,.circuitforge,.history,*-backups"; Flags: recursesubdirs ignoreversion
+Source: "..\target\installer-samples\Divider\*"; DestDir: "{app}\samples\Divider"; Excludes: "*.lck,*.kicad_prl,.circuitforge,.history,*-backups"; Flags: recursesubdirs ignoreversion
+Source: "..\target\installer-samples\Probe\*"; DestDir: "{app}\samples\Probe"; Excludes: "*.lck,*.kicad_prl,.circuitforge,.history,*-backups"; Flags: recursesubdirs ignoreversion
+Source: "..\target\installer-samples\TinyTapeout\*"; DestDir: "{app}\samples\TinyTapeout"; Excludes: "*.lck,*.kicad_prl,.circuitforge,.history,*-backups"; Flags: recursesubdirs ignoreversion
 
 ; The desktop is a real folder even with a test profile, so test builds add no shortcuts.
 #ifndef SmokeTest
@@ -296,14 +296,23 @@ end;
 
 var
   AnyConnected: Boolean;
+  { The program to open again when setup ends. Empty unless CircuitForge started an update. }
+  Reopen: String;
+
+{ The Update button starts setup with /SILENT /UPDATE=<its process id>, see src/update.rs. }
+function UpdatingCopy(): Integer;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:UPDATE|0}'), 0);
+end;
 
 { Agents keep a windowless "CircuitForge.exe mcp" running, which locks the program file.
-  Close those from this folder only. Windows with a project open are left to the user. }
+  Close those from this folder only, and the window that started this update: it has made sure
+  that nothing is unsaved. Other windows with a project open are left to the user. }
 procedure CloseAgentCopies();
 var
   Locator, Service, Found, Process: Variant;
   Exe, Path, Line: String;
-  I: Integer;
+  I, Id: Integer;
 begin
   Exe := Lowercase(ExpandConstant('{app}\{#AppExe}'));
   try
@@ -317,11 +326,17 @@ begin
       Path := Process.ExecutablePath;
       Line := Process.CommandLine;
       Line := Lowercase(Trim(Line));
-      if (Lowercase(Path) = Exe) and (Copy(Line, Length(Line) - 3, 4) = ' mcp') then
+      Id := Process.ProcessId;
+      if (Lowercase(Path) = Exe) and ((Id = UpdatingCopy()) or (Copy(Line, Length(Line) - 3, 4) = ' mcp')) then
       begin
-        Log('Closing agent copy: ' + Line);
+        if Id = UpdatingCopy() then
+          Log('Closing the window that started the update')
+        else
+        begin
+          Log('Closing agent copy: ' + Line);
+          AnyConnected := True;
+        end;
         Process.Terminate(0);
-        AnyConnected := True;
         { Windows releases the file shortly after the program ends. }
         Sleep(500);
       end;
@@ -334,8 +349,27 @@ end;
 { Before setup looks for programs that use its files. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  if UpdatingCopy() <> 0 then Reopen := ExpandConstant('{app}\{#AppExe}');
   CloseAgentCopies();
   Result := '';
+end;
+
+{ Not elevated, also after an install for all users. }
+procedure OpenAgain(Options: String);
+var
+  ExitCode: Integer;
+begin
+  if Reopen = '' then Exit;
+  Log('Opening CircuitForge again: ' + Options);
+  if not ExecAsOriginalUser(Reopen, Options, ExtractFileDir(Reopen), SW_SHOWNORMAL, ewNoWait, ExitCode) then
+    Log('CircuitForge was not opened: ' + SysErrorMessage(ExitCode));
+  Reopen := '';
+end;
+
+{ After an update that failed, the old version comes back. }
+procedure DeinitializeSetup();
+begin
+  OpenAgain('--gui');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -371,11 +405,21 @@ begin
   if CurStep = ssPostInstall then
     for I := 0 to GetArrayLength(AgentIds) - 1 do
       ConfigureClient(AgentIds[I], AgentNames[I]);
+  if CurStep = ssDone then
+    if AnyConnected then
+      OpenAgain('--gui --updated --agents-closed')
+    else
+      OpenAgain('--gui --updated');
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if CurPageID = wpReady then FillReadyPage();
+  if (CurPageID = wpInstalling) and (UpdatingCopy() <> 0) then
+  begin
+    WizardForm.PageNameLabel.Caption := 'Updating CircuitForge';
+    WizardForm.PageDescriptionLabel.Caption := 'It opens again by itself in a few seconds.';
+  end;
   if CurPageID <> wpFinished then Exit;
   if AnyConnected then
     WizardForm.FinishedLabel.Caption :=

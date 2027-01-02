@@ -64,6 +64,177 @@ pub struct Zone {
     pub name: Option<String>,
 }
 
+/// Change the given settings of a saved zone. Everything else keeps its text.
+#[derive(Serialize, Deserialize, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ZoneEdit {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net: Option<String>,
+    /// Only for a zone on one layer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Vec<[i64; 2]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clearance_nm: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_thickness_nm: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad_connection: Option<PadConnection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal_gap_nm: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thermal_bridge_nm: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u32>,
+}
+
+/// The settings of a saved zone, or why it can only be edited in KiCad.
+pub(super) fn settings(board: &Node, z: &Node) -> Result<Zone> {
+    ensure!(
+        z.all("keepout").next().is_none() && z.all("attr").next().is_none(),
+        "rule areas and teardrops can only be edited in KiCad"
+    );
+    let layers = layers(z);
+    ensure!(
+        !layers.is_empty()
+            && layers
+                .iter()
+                .all(|l| l.ends_with(".Cu") && !l.contains('*')),
+        "a pour without plain copper layers can only be edited in KiCad"
+    );
+    let mut shapes = z.all("polygon");
+    let pts = shapes.next().and_then(|p| p.all("pts").next());
+    let pts = pts.context("a pour without an outline")?;
+    ensure!(
+        shapes.next().is_none() && pts.kids[1..].iter().all(|k| k.tag() == "xy"),
+        "pours with holes or curves can only be edited in KiCad"
+    );
+    let connect = z.all("connect_pads").next().context("pour settings")?;
+    let fill = z.all("fill").next().context("pour settings")?;
+    ensure!(
+        fill.field("mode") != "hatch",
+        "hatched pours can only be edited in KiCad"
+    );
+    let or = |v: &str, other: i64| if v.is_empty() { Ok(other) } else { nm(v) };
+    Ok(Zone {
+        net: net_name(board, z).to_owned(),
+        layer: layers[0].to_owned(),
+        outline: pts.all("xy").map(pos).collect::<Result<_>>()?,
+        clearance_nm: or(connect.field("clearance"), 0)?,
+        min_thickness_nm: or(z.field("min_thickness"), default_thickness())?,
+        pad_connection: match connect.arg(1) {
+            "yes" => PadConnection::Solid,
+            "no" => PadConnection::None,
+            "thru_hole_only" => anyhow::bail!(
+                "a pour with reliefs for through holes only can only be edited in KiCad"
+            ),
+            _ => PadConnection::Thermal,
+        },
+        thermal_gap_nm: or(fill.field("thermal_gap"), default_gap())?,
+        thermal_bridge_nm: or(fill.field("thermal_bridge_width"), default_bridge())?,
+        priority: z.field("priority").parse().unwrap_or(0),
+        // Only new zones are limited to removal. A saved one keeps its mode.
+        islands: Islands::Remove,
+        name: None,
+    })
+}
+
+/// Text changes for one edit. KiCad fills the zone again afterwards.
+pub(super) fn patches(board: &Node, z: &Node, edit: &ZoneEdit) -> Result<Patches> {
+    let old = settings(board, z)?;
+    let pad = edit.pad_connection.unwrap_or(old.pad_connection);
+    let new = Zone {
+        net: edit.net.clone().unwrap_or_else(|| old.net.clone()),
+        layer: edit.layer.clone().unwrap_or_else(|| old.layer.clone()),
+        outline: edit.outline.clone().unwrap_or_else(|| old.outline.clone()),
+        clearance_nm: edit.clearance_nm.unwrap_or(old.clearance_nm),
+        min_thickness_nm: edit.min_thickness_nm.unwrap_or(old.min_thickness_nm),
+        pad_connection: pad,
+        thermal_gap_nm: edit.thermal_gap_nm.unwrap_or(old.thermal_gap_nm),
+        thermal_bridge_nm: edit.thermal_bridge_nm.unwrap_or(old.thermal_bridge_nm),
+        priority: edit.priority.unwrap_or(old.priority),
+        ..old.clone()
+    };
+    new.check()?;
+    let mm = |v: i64| format!("{:.6}", v as f64 / 1e6);
+    let mut out: Patches = vec![];
+    // The place behind the last child, for a setting that KiCad left out.
+    let after = |n: &Node| n.r.end - 1..n.r.end - 1;
+    let node = |n: &Node, key: &str, text: String| match n.all(key).next() {
+        Some(k) => (k.r.clone(), text),
+        None => (after(n), format!(" {text}")),
+    };
+    if new.net != old.net {
+        let code = board.net_token(&new.net, "zone")?;
+        out.push(node(z, "net", format!("(net {code})")));
+        if let Some(name) = z.all("net_name").next() {
+            let text = serde_json::to_string(&new.net)?;
+            out.push((name.r.clone(), format!("(net_name {text})")));
+        }
+    }
+    if new.layer != old.layer {
+        ensure!(
+            layers(z).len() == 1,
+            "a pour on several layers keeps them. Change its layers in KiCad"
+        );
+        ensure!(
+            super::router::LAYERS.contains(&new.layer.as_str())
+                && board
+                    .all("layers")
+                    .any(|l| l.kids.iter().any(|a| a.arg(1) == new.layer)),
+            "unsupported zone layer"
+        );
+        let l = z.all("layer").chain(z.all("layers")).next();
+        let l = l.context("zone layer")?;
+        out.push((l.r.clone(), format!("(layer \"{}\")", new.layer)));
+    }
+    if new.outline != old.outline {
+        let mut text = String::from("(pts");
+        for p in &new.outline {
+            text.push_str(&format!(" (xy {})", point(*p)?));
+        }
+        let pts = z.all("polygon").next().and_then(|p| p.all("pts").next());
+        out.push((pts.context("outline")?.r.clone(), text + ")"));
+    }
+    if (new.clearance_nm, pad) != (old.clearance_nm, old.pad_connection) {
+        let word = match pad {
+            PadConnection::Thermal => "",
+            PadConnection::Solid => " yes",
+            PadConnection::None => " no",
+        };
+        let text = format!("(connect_pads{word} (clearance {}))", mm(new.clearance_nm));
+        out.push(node(z, "connect_pads", text));
+    }
+    if new.min_thickness_nm != old.min_thickness_nm {
+        let text = format!("(min_thickness {})", mm(new.min_thickness_nm));
+        out.push(node(z, "min_thickness", text));
+    }
+    if new.priority != old.priority {
+        out.push(node(z, "priority", format!("(priority {})", new.priority)));
+    }
+    let fill = z.all("fill").next().context("pour settings")?;
+    for (key, was, now) in [
+        ("thermal_gap", old.thermal_gap_nm, new.thermal_gap_nm),
+        (
+            "thermal_bridge_width",
+            old.thermal_bridge_nm,
+            new.thermal_bridge_nm,
+        ),
+    ] {
+        if was != now {
+            out.push(node(fill, key, format!("({key} {})", mm(now))));
+        }
+    }
+    ensure!(!out.is_empty(), "empty zone edit");
+    // The old fill no longer fits.
+    for k in z.kids.iter().filter(|k| k.tag() == "filled_polygon") {
+        out.push((k.r.clone(), String::new()));
+    }
+    Ok(out)
+}
+
 fn cross(o: [i64; 2], a: [i64; 2], b: [i64; 2]) -> i128 {
     i128::from(a[0] - o[0]) * i128::from(b[1] - o[1])
         - i128::from(a[1] - o[1]) * i128::from(b[0] - o[0])
@@ -549,5 +720,72 @@ mod tests {
             1
         );
         Ok(())
+    }
+
+    const SAVED: &str = r#"(kicad_pcb (version 20260206)(layers (0 "F.Cu" signal)(2 "B.Cu" signal))
+    (footprint "A"(layer "F.Cu")(at 5 5)(pad "1" smd rect(at 0 0)(size 1 1)(net "GND"))
+    (pad "2" smd rect(at 3 0)(size 1 1)(net "+5V")))
+    (zone (net "GND")(layer "B.Cu")(uuid "z1")(hatch edge 0.5)(connect_pads (clearance 0.3))
+      (min_thickness 0.25)(filled_areas_thickness no)(fill yes (thermal_gap 0.5)(thermal_bridge_width 0.5)(smoothing fillet)(radius 1))
+      (polygon (pts (xy 0 0)(xy 20 0)(xy 20 20)(xy 0 20)))
+      (filled_polygon (layer "B.Cu")(pts (xy 0 0)(xy 20 0)(xy 20 20)))))"#;
+    fn change(board: &str, edit: Value) -> Result<String> {
+        let edit = serde_json::from_value(json!({"zones":[edit]}))?;
+        super::super::edit_copper(board, &edit, || Ok("new".into()))
+    }
+    #[test]
+    fn a_saved_pour_changes_only_where_asked() -> Result<()> {
+        let out = change(
+            SAVED,
+            json!({"id":"z1","net":"+5V","layer":"F.Cu","priority":2,"clearance_nm":400000,
+                "pad_connection":"solid","thermal_gap_nm":600000,
+                "outline":[[0,0],[10000000,0],[10000000,10000000]]}),
+        )?;
+        for part in [
+            r#"(net "+5V")(layer "F.Cu")(uuid "z1")(hatch edge 0.5)(connect_pads yes (clearance 0.400000))"#,
+            "(fill yes (thermal_gap 0.600000)(thermal_bridge_width 0.5)(smoothing fillet)(radius 1))",
+            "(pts (xy 0.000000 0.000000) (xy 10.000000 0.000000) (xy 10.000000 10.000000))",
+            "(priority 2)",
+        ] {
+            assert!(out.contains(part), "{part} in {out}");
+        }
+        assert!(!out.contains("filled_polygon"));
+        let now = &zones(&out)?[0];
+        assert_eq!((&now["net"], &now["priority"]), (&json!("+5V"), &json!(2)));
+        // An older board also names the net beside its number.
+        let old = SAVED
+            .replace("20260206", "20241229")
+            .replace(
+                r#"(footprint "A""#,
+                r#"(net 1 "GND")(net 2 "+5V")(footprint "A""#,
+            )
+            .replace(r#"(zone (net "GND")"#, r#"(zone (net 1)(net_name "GND")"#);
+        let out = change(&old, json!({"id":"z1","net":"+5V"}))?;
+        assert!(out.contains(r#"(zone (net 2)(net_name "+5V")(layer "B.Cu")"#));
+        Ok(())
+    }
+    #[test]
+    fn pours_that_need_kicad_are_left_alone() {
+        let edit = || json!({"id":"z1","priority":1});
+        let why = |board: &str| change(board, edit()).err().unwrap().to_string();
+        let hole = SAVED.replace(
+            "(xy 0 20))",
+            "(xy 0 20)(arc (start 0 20)(mid 1 9)(end 0 0)))",
+        );
+        assert!(why(&hole).contains("curves"));
+        assert!(why(&SAVED.replace("(hatch", "(locked yes)(hatch")).contains("locked"));
+        assert!(why(&SAVED.replace("(hatch", "(attr (teardrop))(hatch")).contains("teardrops"));
+        let two = SAVED.replace(r#"(layer "B.Cu")(uuid"#, r#"(layers "F.Cu" "B.Cu")(uuid"#);
+        assert!(change(&two, edit()).is_ok());
+        assert!(change(&two, json!({"id":"z1","layer":"F.Cu"})).is_err());
+        assert!(
+            change(SAVED, json!({"id":"z1"})).is_err(),
+            "nothing to change"
+        );
+        let crossing = json!([[0, 0], [5000000, 5000000], [5000000, 0], [0, 5000000]]);
+        assert!(change(SAVED, json!({"id":"z1","outline":crossing})).is_err());
+        let gone = serde_json::from_value(json!({"remove":["z1"]})).unwrap();
+        let out = super::super::edit_copper(SAVED, &gone, || Ok("new".into())).unwrap();
+        assert!(!out.contains("(zone"));
     }
 }

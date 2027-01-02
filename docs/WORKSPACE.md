@@ -10,7 +10,7 @@ See the [README](../README.md) for installation and connecting agents. Sections 
 
 ## Introduction
 
-The first start shows three pages: how a change is checked and saved, how agents connect through MCP, and what to ask an agent first. You can connect agents on the second page. **Skip** leads to the project chooser. To see it again, choose **How CircuitForge works** in the project chooser or the command palette. The file `%LOCALAPPDATA%\CircuitForge\welcome-seen` marks that it was shown.
+The first start shows three pages: how a change is checked and saved, how agents connect through MCP, and what to ask an agent first. You can connect agents on the second page. **Skip** leads to the project chooser. To see it again, choose **How CircuitForge works** in the project chooser or the command palette. The file `%LOCALAPPDATA%\CircuitForge\welcome-seen` marks that it was shown. It appears once, also when you close the window on its first page, and never after an update.
 
 After that, CircuitForge opens your last project on the board or sheet you left. If the project was moved or deleted, or is open in another CircuitForge window, the project chooser appears instead. Choose **Open project** at any time to switch.
 
@@ -44,7 +44,7 @@ The stated loads stay with the project, so **Design checks** lists the same find
 
 `cf_draft` accepts a `board` object. With a starter layout it automatically fits the outline around the rotated courtyard bounds, preserving pad coordinates and edge sides identified by the placement planner. On a placed board request `"board":{}` to refit. The default margin is 3 mm and grid is 0.1 mm. Override `margin_nm` and `grid_nm` or specify `{"width_nm":60000000,"height_nm":40000000,"origin":[10000000,10000000],"corner_radius_nm":2000000}`. For a round board pass `{"diameter_nm":70000000}`, with `origin` as the corner of the square around it, to both `cf_layout` and `cf_draft`. Automatic placement keeps whole courtyards inside the circle. Resizing requires one unlocked rectangular or circular Edge.Cuts graphic. Rounded output uses lines and arcs. Verify connector alignment and existing copper when resizing imported boards.
 
-For a rectangular board omit a new zone's outline for an inset pour. Same-layer split zones use their own pad bounds and a shared resistor or net-tie split when identifiable. Supply explicit polygons for complex boundaries or overlapping regions. Island removal is mandatory. Empty and disconnected fills, isolated copper, and copper edge clearance findings that an edit adds or changes prevent saving. Overlapping silkscreen is listed and does not prevent saving. Findings the board already had stay visible and block only manufacturing. Review `validation.blocking_findings` and `validation.zones.warnings` for positions. Other warnings remain advisory.
+For a rectangular board omit a new zone's outline for an inset pour. Same-layer split zones use their own pad bounds and a shared resistor or net-tie split when identifiable. Supply explicit polygons for complex boundaries or overlapping regions. Island removal is mandatory. Empty and disconnected fills, isolated copper, and copper edge clearance findings are listed as errors. They do not prevent saving, but they block the manufacturing ZIP, also when the board already had them. Overlapping silkscreen is listed too, and the manufacturing ZIP asks you to accept it. Review `validation.blocking_findings` and `validation.zones.warnings` for positions. Other warnings remain advisory.
 
 `cf_manufacture` rechecks the saved revision. It asks you to accept missing or unreadable courtyards, overlapping silkscreen, outlines exceeding twice the courtyard envelope by area or dimension (the default 3 mm fit is always accepted, also on small boards), and detected decouplers more than 5 mm from a matching IC supply pin. This is a net and reference based heuristic. Review `validation.manufacturing_issues`, return paths, ratings and manufacturer limits independently.
 
@@ -78,7 +78,7 @@ CircuitForge runs a local Rust process and shows the workspace in its own framel
 - **Title bar.** The header acts as the title bar. Drag an empty part of it to move the window; double-click to maximize or restore. Window snapping works as usual.
 - **Window buttons.** Minimize, maximize/restore and close follow **Save project**. Close asks first when draft changes have not been saved.
 - **Resize.** Drag the window edges when it is not maximized. Drag the edges between the left panel, canvas, right panel and activity log to resize panels; double-click an edge to reset it. Panel sizes reset on the next start.
-- **Update.** An **Update** button appears in the header only while a newer release is published on GitHub. Otherwise it is hidden, also when you are offline. It shows what is new. **Update now** downloads the setup file, compares it with the checksum of the release, opens it and closes CircuitForge. Save your changes first. A portable copy opens the release page instead. CircuitForge asks GitHub at the start and every six hours, and sends nothing about you or your project. Set `CIRCUITFORGE_UPDATES=off` to turn this off.
+- **Update.** An **Update** button appears in the header only while a newer release is published on GitHub. Otherwise it is hidden, also when you are offline. It shows what is new. **Update now** downloads the setup file and compares it with the checksum of the release. Setup then closes CircuitForge, shows a progress bar and opens the new version with the same project and sheet. Save your changes first, and close other windows that have a project open. Windows asks for permission when CircuitForge was installed for all users. Agents that were connected need a restart. A portable copy opens the release page instead. CircuitForge asks GitHub at the start and every six hours, and sends nothing about you or your project. Set `CIRCUITFORGE_UPDATES=off` to turn this off.
 - **Links** in the workspace open in your default browser.
 - **Data.** The window keeps its WebView2 profile in `%LOCALAPPDATA%\CircuitForge\WebView2`. The uninstaller removes it.
 
@@ -93,7 +93,7 @@ For a finished example, open `samples/Divider/Divider.kicad_sch` by path. This s
 
 1. Choose **Open project → New circuit**. This loads the included Blank template. Give each project a dedicated directory. Keep the original templates intact.
 2. Open **AI chat**, choose **Build a voltage divider** and press Enter. This works in Offline commands mode. Try **set R1 to 22k**. Open **Changes** to see the draft. Each chat turn is one undo step. Close chat to see the inspector.
-3. Choose **Save project**. It runs the KiCad checks first and saves only if they pass. To check without saving, open **Design checks**. For edits to schematics this checks both ERC and PCB DRC against isolated originals. Newly reported or changed errors block saving. Inspect warnings separately.
+3. Choose **Save project**. It runs the KiCad checks first and then saves, also with errors, which it lists. To check without saving, open **Design checks**. For edits to schematics this checks both ERC and PCB DRC against isolated originals. Newly reported or changed errors are listed and block only the manufacturing ZIP, see [Saving with errors](#saving-with-errors). Inspect warnings separately.
 4. With the exported blank PCB open, choose **Create layout**. KiCad resolves the saved schematic netlist. CircuitForge matches each reference and symbol UUID, assigns numbered pads and creates a draft. It supports up to 200 fully connected parts with verified packages, including parts with several units and parts on child sheets. The board must be empty. It keeps the outline you drew, or fits one to the parts on the Blank template. The development build reads standard KiCad 10 footprints from the installation or KICAD10_FOOTPRINT_DIR. Check the default package and pin-to-pad mapping in Library. The existing packaged preview uses the same standard packages and retains the 12-part limit. Check these dimensions against your actual parts. The assignment is a starting point. Update PCB explicitly checks an existing linked design against the schematic.
 5. Route all nets before exporting the board. For the divider, connect J1.1 to R1.1, J1.2 to R1.2 and R2.1, and J1.3 to R2.2. Open Design checks, review the results and save. To change the sheet during initial layout, undo Create layout or reopen a saved copy. Schematic changes on a populated PCB do not change pad assignments or move copper.
 
@@ -374,6 +374,40 @@ Save or discard other board edits first. A locked or grouped part has to be unlo
 Run **Placement advice…** from the command list. It sorts the parts of the saved board into connectors, power, noisy and sensitive ones, and lists noisy parts that are too close to sensitive ones. The review lists the same pairs.
 
 On a board without tracks it also suggests free places for those parts and for decoupling capacitors that are far from their chip. **Move parts** makes that one draft edit. Connectors, locked parts and parts at the board edge stay. The groups are a guess from names, pin names and nets, so give nets clear names such as `ADC_IN` or `SW`.
+
+## Autoroute
+
+Click **Autoroute…** above the board, or run it from the command list, to route all open connections of the saved board without an agent.
+
+- **Before:** save or discard your edits. Choose after how long the router has to stop, from 30 seconds to 10 minutes. It mostly ends much sooner.
+- **Meanwhile:** a line shows the step, how many connections are made and the time. **Cancel** stops the router or the KiCad check, and nothing is changed.
+- **After:** you see the tracks and the KiCad checks. **Save project** keeps them, **Reject routing** removes them. Connections that found no way stay open and are listed.
+- Widths, gaps and via sizes come from the net classes. Saved tracks stay, unless they block a connection. Lock a track in KiCad to keep it in any case.
+- Layers, planes, pairs and lengths can only be set by an agent or the command line, see [NATIVE-ROUTER.md](NATIVE-ROUTER.md).
+
+## Copper pours
+
+Click **Pour…** above the board. Choose the net, the layer, the gap to other nets and how pads join. **Fill whole board** covers the board up to its edge clearance. **Draw outline** lets you click the corners: **Enter** or a click on the first corner closes it, **Backspace** takes back the last one.
+
+- **Select** a pour by its dashed edge. **Zones** has to be visible in the layer list. Where two pours share an edge, the layer chosen for routing wins.
+- **Reshape** it by dragging a corner. Drag the middle of a side to add a corner, and drop a corner on the next one to remove it.
+- The Inspector changes net, layer, gap, thinnest copper, pads, spokes and priority. **Delete** removes the pour. Undo and Redo work as for tracks.
+- While a draft is open you see the area of changed pours. KiCad fills the copper when you save.
+- Where pours of two nets overlap, a new smaller one gets the higher priority, so that the larger one goes around it.
+- Pours with curves, holes or hatching, teardrops, rule areas and locked pours can only be changed in KiCad. A pour on several layers keeps them.
+- Agents change saved pours with `copper.zones` and delete them with `copper.remove` in `cf_draft`.
+
+## Simulation
+
+Open the **Simulation** tab, or run **Simulate the circuit** from the commands. CircuitForge calculates the saved schematic at rest with the ngspice that KiCad installs: the voltage of each net, and the voltage, current and heat of each part. Nothing in the project files changes.
+
+1. Nets whose name is a voltage, such as `+3V3`, supply it. Batteries supply their value. Switches count as closed.
+2. Choose **Supplies and loads…** for what the schematic does not say: the voltage of `VBUS`, the current a chip takes, an output that is high, a diode voltage from the datasheet, or an open switch. The project keeps these entries.
+3. Read the findings at the top. A part is reported when it is over its **Power**, **Voltage** or **Current** property. Without a stated rating, resistors are compared with the usual power of their size and LEDs with 20 mA. LEDs and polarized capacitors that are the wrong way round, and short circuits, are reported too.
+
+Resistors, diodes, LEDs, NPN and PNP transistors, switches, fuses, coils and batteries are calculated with simple models. Chips, MOSFETs and Zener diodes are not. **Not simulated** names them, and a value that they could change says so. What is plugged into a connector is unknown, so state the current of its pin. **Assumed** lists every assumption. Treat the values as estimates. There are no signals over time.
+
+Agents use `cf_inspect` with `query: simulate` and `conditions`. The final review runs the same calculation and adds its findings to the list.
 
 ## Straighten tracks
 

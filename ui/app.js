@@ -20,6 +20,7 @@ const icons = {
   book: 'M4 3v18m5-18v18m4-17 6 16',
   rotate: 'M3 4v6h6M3 10a9 9 0 1 1 2 8',
   flip: 'M12 2v20M9 6L3 18h6zM15 6l6 12h-6z',
+  pour: 'M4 4h16v16H4zM8 20 20 8M4 16 16 4M14 20l6-6',
   trace: 'M2 18h8l10-10V3M2 15v6h3v-6zM17 3h6v3h-6z',
   via: 'M20 12a8 8 0 11-16 0 8 8 0 1116 0M15 12a3 3 0 11-6 0 3 3 0 116 0',
   trash: 'M3 6h18M9 6V3h6v3M6 7l1 14h10l1-14M10 10v7m4-7v7',
@@ -141,6 +142,7 @@ function events() {
         }),
     );
   }
+  if (tab === 'simulation') listSimulation(row, box);
   if (tab === 'erc' && electrical) {
     const e = electrical;
     row(
@@ -284,7 +286,7 @@ const issueText = (i) =>
   (i.message || i.error || 'The board is more than twice as large as its parts need. Resize the outline if that is not intended.');
 function switchTab(t) {
   tab = t;
-  for (const k of ['issues', 'activity', 'changes', 'erc', 'agentErrors', 'agentNotes']) $(k).classList.toggle('active', k === t);
+  for (const k of ['issues', 'activity', 'changes', 'erc', 'simulation', 'agentErrors', 'agentNotes']) $(k).classList.toggle('active', k === t);
   events();
 }
 for (const k of ['activity', 'changes', 'agentErrors', 'agentNotes']) $(k).onclick = () => switchTab(k);
@@ -408,8 +410,9 @@ function controls() {
   $('state').classList.toggle('bad', !busy && !n && !!leftOpen(model?.saved_state));
   $('dirty').textContent = n ? n + ' pending' : '';
   $('erc').disabled = busy || !model?.schematics?.length;
+  $('simulation').disabled = !canSimulate() && !simNow();
   $('reject').hidden = !preview?.agent || preview?.published;
-  $('reject').textContent = preview?.profileEdit ? 'Reject profile' : 'Reject agent proposal';
+  $('reject').textContent = preview?.rejectLabel || (preview?.profileEdit ? 'Reject profile' : 'Reject agent proposal');
   $('reject').disabled = busy;
   $('undo').disabled = busy || !past.length;
   $('redo').disabled = busy || !future.length;
@@ -434,7 +437,7 @@ function controls() {
     for (const id of ['chat', 'route', 'library', 'three', 'generate']) $(id).disabled = true;
   }
   if (following)
-    for (const id of ['save', 'reset', 'chat', 'manufacture', 'apply', 'x', 'y', 'generate', 'rotate', 'flip', 'delete', 'route', 'library', 'value', 'undo', 'redo'])
+    for (const id of ['save', 'reset', 'chat', 'manufacture', 'apply', 'x', 'y', 'generate', 'rotate', 'flip', 'delete', 'route', 'routeAll', 'newPour', 'library', 'value', 'undo', 'redo'])
       if ($(id)) $(id).disabled = true;
   if (following) $('editValue').querySelector('button').disabled = $('flip').disabled = true;
   if (viewerSession) {
@@ -448,6 +451,7 @@ function inspect() {
   $('info').replaceChildren();
   $('pins').replaceChildren();
   if (pickedItems().length) return inspectCopper();
+  if (pickedPour()) return inspectPour();
   if (!p) {
     $('x').value = $('y').value = '';
     return controls();
@@ -544,7 +548,7 @@ function configureLayers(data) {
   $('copper').value = routing;
   if (!$('copper').value) $('copper').value = 'F.Cu';
   layerList = ['F.Cu', ...inner, 'B.Cu','Pads','Vias','F.SilkS','B.SilkS','Labels','Zones','Edge.Cuts'];
-  hidden = new Set([...(model.follow && scene.zone_outlines?.length ? [] : ['Zones']), 'B.SilkS']);
+  hidden = new Set([...((model.follow && scene.zone_outlines?.length) || poursOn === model.path ? [] : ['Zones']), 'B.SilkS']);
 }
 function layers() {
   $('layers').replaceChildren();
@@ -834,18 +838,7 @@ function draw() {
   }
   c.fillStyle = '#1b2a24';
   c.fill(boardShape, 'evenodd');
-  if (!edits().length && !routes.length && !copperCount() && !hidden.has('Zones')) {
-    for (const g of scene.zones)
-      if (!hidden.has(g.layer)) {
-        c.fillStyle = g.island ? '#e0913a66' : (palette[g.layer] || '#639998') + '44';
-        c.fill(g.path, 'evenodd');
-      }
-    c.save();
-    c.setLineDash([0.6, 0.4]);
-    for (const g of scene.zone_outlines || [])
-      if (!hidden.has(g.layer)) stroke({ ...g, width: Math.max(0.12, 1.2 / S) }, palette[g.layer] || '#639998');
-    c.restore();
-  }
+  drawPours();
   const live = liveCopper();
   for (const g of live.tracks)
     if (!hidden.has(g.layer)) stroke(g, tint(g.net, palette[g.layer] || '#927ed3'));
@@ -888,6 +881,7 @@ function draw() {
   }
   drawTracks();
   drawPicked();
+  drawPourTool();
   drawBox();
   c.restore();
   const marked = highlight ? [] : groupSize() ? groupItems() : chosen ? [chosen] : [];
@@ -1063,10 +1057,19 @@ canvas.onpointerdown = (e) => {
     y = e.offsetY,
     tool = e.button === 0 && mode === 'select',
     pick = tool && !sch,
+    handle = pick && pourHandle(world(e)),
     // Pads first, then tracks, then the body of a part. Alt reaches a track under a part.
     near = pick && !e.altKey ? hit(...world(e)) : null,
     g = pick && !near && copperHit(world(e));
+  if (handle) return startPourDrag(handle, e);
   if (g) return startCopperDrag(g, e);
+  const pour = pick && !near && pourHit(world(e));
+  if (pour) return pickPour(pour.id);
+  if (pick && pourPick) {
+    pourPick = null;
+    inspect();
+    paint();
+  }
   const p = near || (pick && !e.altKey ? bodyHit(...world(e)) : null);
   if (p && (e.ctrlKey || e.metaKey)) return toggleGroup(p);
   // An empty place starts a selection box. The Pan tool and the middle button pan.
@@ -1120,6 +1123,7 @@ function endDrag(cancel) {
   if (drag.origins && sch) return endGroupDrag(!cancel && drag.shift);
   if (drag.symbol) return endSymbolDrag(cancel);
   if (drag.copper) return endCopperDrag(cancel);
+  if (drag.pour) return endPourDrag(cancel);
   const { p, from, follow: tracks, origins, before, moved } = drag,
     click = !p && X === drag.X && Y === drag.Y;
   if (before && p && !moved && !cancel) {
@@ -1167,6 +1171,10 @@ document.onkeydown = (e) => {
     highlight = '';
     if (picked.size) pickCopper([]);
     if (groupSize()) pickGroup([]);
+    if (pourPick) {
+      pourPick = null;
+      inspect();
+    }
     if (model) renderList();
     paint();
     return;
@@ -1193,7 +1201,11 @@ document.onkeydown = (e) => {
     if (!sch && !picked.size && chosen) say(IN_SCHEMATIC);
     $('delete').click();
   }
-  if (k === 'enter') finishLine();
+  if (k === 'enter') mode === 'pour' ? closePour() : finishLine();
+  if (k === 'backspace' && pourLine) {
+    pourLine.points.pop();
+    paint();
+  }
   if (k === 'f') $('fit').click();
   if (k === 'h') $('pan').click();
   if (k === 'v') line && !sch ? dropVia() : $('select').click();
@@ -1212,9 +1224,10 @@ async function task(message, fn, current = true) {
   clearTimeout(notice);
   // KiCad can need minutes on a large board: show what it does and offer Cancel.
   const watch = setInterval(async () => {
-    const { step, seconds } = await api('progress').catch(() => ({}));
+    const now = await api('progress').catch(() => ({})),
+      { step, seconds } = now;
     if (!busy || !step) return ($('stopCheck').hidden = true);
-    $('hint').textContent = step + ' in KiCad · ' + seconds + ' s';
+    $('hint').textContent = now.total == null ? step + ' in KiCad · ' + seconds + ' s' : routingLine(now);
     $('stopCheck').hidden = false;
   }, 1000);
   try {
@@ -1745,7 +1758,7 @@ $('profileStage').onclick = () => {
   // Choosing a profile here is the user's yes to its layers.
   stageBoard({fab_profile: $('profileName').value, accept: ['layers_added']}, 'Checking fabrication profile…');
 };
-function stageBoard(options, message) {
+function stageBoard(options, message, rejectLabel) {
   const run = async () => {
     for (const m of options.moves || []) m.revision = model.revision;
     const result = await api('draft', {draft: {...makeDraft(), ...options}});
@@ -1755,7 +1768,7 @@ function stageBoard(options, message) {
     past = [];
     future = [];
     useLayout(candidate);
-    preview = {...result, agent: true, copper: true, profileEdit: !!options.fab_profile, again: run};
+    preview = {...result, agent: true, copper: true, profileEdit: !!options.fab_profile, rejectLabel, again: run};
     report([result]);
     inspect();
   };
@@ -2002,13 +2015,21 @@ async function lookForUpdate() {
   $('updateApp').title = release.version ? 'CircuitForge ' + release.version + ' is out' : '';
 }
 lookForUpdate();
+// Setup opened this window after an update.
+api('updated').then(({ version, agents_closed }) => {
+  if (!version) return;
+  $('updatedText').textContent = 'CircuitForge was updated to ' + version;
+  $('updatedAgents').textContent = agents_closed ? 'Restart your agents to connect them again.' : '';
+  $('updatedBar').hidden = false;
+}, () => {});
+$('updatedClose').onclick = () => ($('updatedBar').hidden = true);
 setInterval(lookForUpdate, 6 * 3600 * 1000);
 $('updateApp').onclick = () => {
   $('updateTitle').textContent = 'CircuitForge ' + release.version + ' is out';
   $('updateText').textContent =
     'You have ' + release.current + '. ' +
     (release.install
-      ? 'CircuitForge downloads the setup file, opens it and closes itself.'
+      ? 'CircuitForge downloads the update, restarts and opens your project again.'
       : 'This copy cannot update itself. Get the new one from the release page.');
   $('updateNotes').textContent = release.notes;
   $('updateNotes').hidden = !release.notes;
@@ -2017,7 +2038,7 @@ $('updateApp').onclick = () => {
   $('updateDlg').showModal();
 };
 $('updateLater').onclick = () => $('updateDlg').close();
-// The window closes after the download, so the dialog stays until then.
+// Setup closes the window after the download, so the dialog stays until then.
 $('updateDlg').oncancel = (e) => updating && e.preventDefault();
 $('updateNow').onclick = async () => {
   if (!release.install) {
@@ -2032,26 +2053,40 @@ $('updateNow').onclick = async () => {
     return;
   }
   const status = (text) => ($('updateStatus').textContent = text);
+  const bar = $('updateBar');
   updating = true;
   $('updateNow').disabled = $('updateLater').disabled = true;
+  bar.hidden = false;
+  bar.value = 0;
   status('Downloading…');
+  let installing = false;
   const timer = setInterval(async () => {
     try {
-      const { bytes } = await api('update_progress');
-      if (updating && bytes) status('Downloading… ' + Math.min(100, Math.round((bytes / release.bytes) * 100)) + '%');
+      const now = await api('update_progress');
+      if (!updating) return;
+      installing = now.installing;
+      if (installing) {
+        bar.removeAttribute('value'); // A moving bar: setup shows its own progress.
+        status('Installing… Windows may ask for your permission. CircuitForge then restarts by itself.');
+      } else if (now.bytes) {
+        bar.value = Math.min(100, Math.round((now.bytes / release.bytes) * 100));
+        status('Downloading… ' + bar.value + '%');
+      }
     } catch {}
-  }, 700);
+  }, 500);
   try {
+    // Setup closes CircuitForge, so an answer means that it was not installed.
+    savedView = '';
+    saveView();
     await api('update_install');
-    clearInterval(timer);
-    updating = false;
-    status('Setup is open. CircuitForge closes now.');
-    setTimeout(() => $('winClose').click(), 1500);
   } catch (e) {
+    // In a browser window the page outlives the program.
+    if (installing && e instanceof TypeError) return window.close();
     status(e.message.replace(/\.?$/, '.'));
   } finally {
     clearInterval(timer);
     updating = false;
+    bar.hidden = true;
     $('updateNow').disabled = $('updateLater').disabled = false;
   }
 };

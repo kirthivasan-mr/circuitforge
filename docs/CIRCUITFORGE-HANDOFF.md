@@ -14,6 +14,13 @@ Follow the user's current task if one is supplied. Otherwise continue the Phase 
 
 OVERVIEW.md summarizes status for non-engineers; keep it in step. Read WORKSPACE.md and PHASE2.md first for shipped behavior, then roadmap.md, architecture.md, research.md and experiments/README.md. The original proposal and backlog describe intentions. Verify them against current code and tests. Update this handoff when the implementation changes. The latest source increment below supersedes the historical 0.3.0 notes.
 
+## After 0.4.12 | not released
+
+- **Autoroute button** (L1): `ui/autoroute.js` has the dialog, and `stageBoard` stages the draft. `/api` `progress` reports `open` and `total` while the router runs, and `cancel` stops it. The website guide and the readme still say that the router needs an agent or do not name the button: update them with the release.
+- **Pours** (L2): `ui/pours.js` keeps them in the draft state `pours`, apart from `copper`. `zone::patches` changes single settings of a saved pour and keeps the rest of its text. `scene` gives each outline its `settings`, or `held` with the reason why only KiCad can edit it.
+- **Simulation** (L5): `core/src/board/sim.rs` recognises parts, writes the ngspice text with names of its own and judges the answer. `src/project/spice.rs` starts the program again as `--spice <ngspice.dll>` for each run, with a limit of 20 s, so a fault in the library never reaches the editor. Conditions are kept in the review state. `depends_on` marks values behind a pin of a part without a model. `ui/simulate.js` has the tab and the dialog.
+- **Workflow tests** (L3): `tests/run.py` runs them several at a time and lists those left out, with the reason. A new script has to go in one of its two lists. The CI job `workflows` installs KiCad and runs them in three parts.
+
 ## 0.4.12 | 1 January 2027
 
 Second user's feedback, items G1 to G8 in [FIX-LIMITS.md](FIX-LIMITS.md): edit and delete imported parts, replace footprints, ZIP import, pin types, placement advice, tidy silkscreen and the last project. The files are named in the list below. The first 0.4.12 files of 1 January were replaced the same day by a build with **Straighten tracks**. Copies of the first build have the same version number, so they get no update button for it. Package from a clean checkout: `tests/package.py` takes every file in `samples/`, also KiCad's local `.history` folders.
@@ -26,6 +33,7 @@ Second user's feedback, items G1 to G8 in [FIX-LIMITS.md](FIX-LIMITS.md): edit a
 - The download is compared with the SHA-256 that GitHub gives for the file. The setup file is not signed.
 - Copies up to 0.4.10, and the first 0.4.11 build of 27 December, have no button and need one manual update.
 - **Tested by hand on 1 January 2027.** The published 0.4.11 found 0.4.12, downloaded its setup file, compared the checksum and opened Setup. The steps in Setup were not clicked through. There is no automatic test. Tests set `CIRCUITFORGE_UPDATES=off` in `tests/lab.py`.
+- **Quiet update, 2 January 2027, after 0.4.12.** `update::install` runs setup with `/SILENT /NOCANCEL /NORESTART /UPDATE=<process id>` and `/ALLUSERS` or `/CURRENTUSER`, as it was installed, and waits, so an answer to the page means that it failed. In `CircuitForge.iss`, `CloseAgentCopies` ends that window and `OpenAgain` starts the program with `--gui --updated`, or the old one with `--gui` after a failure. `active::others` refuses while another window has a project open. 0.4.12 and older still open the full Setup once. `tests/installer.py` covers the setup side.
 - The release workflow makes a draft. Publish it from **Releases** with the pencil of the draft itself: `releases/edit/vX.Y.Z` opens an empty second release without files.
 
 ## Limits found in use | 26 December 2026

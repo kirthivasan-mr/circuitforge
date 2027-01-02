@@ -111,6 +111,8 @@
             <option value="1">1 mm</option>
             <option value=".001">Free</option>
           </select>
+          <button id="routeAll" data-i="trace" title="Let CircuitForge route all open connections" disabled>Autoroute…</button>
+          <button id="newPour" data-i="pour" title="Fill an area with copper of one net, such as GND" disabled>Pour…</button>
           <div class="grow"></div>
           <button id="minus" data-i="minus" title="Zoom out"></button><span id="zoom">100%</span
           ><button id="plus" data-i="plus" title="Zoom in"></button
@@ -134,9 +136,10 @@
         <div class="stage grow">
           <canvas></canvas>
           <div id="hint"></div>
-          <button id="stopCheck" hidden title="Stop the KiCad check. Nothing is saved.">Cancel</button>
+          <button id="stopCheck" hidden title="Stop now. Nothing is saved.">Cancel</button>
           <div id="followBadge" hidden><span class="pulse"></span><b id="followTitle">Agent working</b><span id="followState"></span><button id="followEnd" hidden title="Leave the agent's draft and edit the saved project">Show saved project</button></div>
           <div id="diskBadge" role="status" hidden><b>The project files changed</b><span id="diskText"></span><button id="diskReload">Reload project</button></div>
+          <div id="updatedBar" role="status" hidden><b id="updatedText"></b><span id="updatedAgents"></span><button id="updatedClose">OK</button></div>
           <div class="axes"><b>Y</b><span>X</span></div>
           <div id="scale"></div>
         </div>
@@ -145,6 +148,7 @@
           <div class="tabs">
             <button class="active" id="activity">Activity</button><button id="issues" title="Run KiCad design checks">Design checks</button
             ><button id="erc" title="Check saved schematic in KiCad">ERC</button
+            ><button id="simulation" title="Calculate voltages, currents and heat of the saved schematic">Simulation</button
             ><button id="changes">Changes</button
             ><button id="agentErrors" title="What the agent still has to fix" hidden>Agent errors</button
             ><button id="agentNotes" title="Advice from the last review. These are not errors" hidden>Review notes</button>
@@ -336,6 +340,7 @@
       <h2 id="updateTitle"></h2>
       <p id="updateText"></p>
       <div id="updateNotes" tabindex="0" aria-label="What is new"></div>
+      <progress id="updateBar" max="100" aria-labelledby="updateStatus" hidden></progress>
       <p id="updateStatus" role="status"></p>
       <div class="ends"><button id="updateLater">Later</button><button id="updateNow" class="primary"></button></div>
     </dialog>
