@@ -1,6 +1,6 @@
-# Format, Clippy and the Rust tests on each push. The workflow tests in tests/
-# need KiCad and Chrome and run on a developer's computer. Windows comes first;
-# add ubuntu-latest when Linux is supported.
+# Format, Clippy, the Rust tests and the workflow tests in tests/ on each push.
+# tests/run.py lists the workflow tests. Windows comes first; add ubuntu-latest
+# when Linux is supported.
 name: CI
 on:
   push:
@@ -37,5 +37,59 @@ jobs:
       - run: cargo test --release --locked --workspace
       - name: Check the editor scripts
         run: |
-          cat ui/app.js ui/studio.js ui/text.js ui/copper.js ui/group.js ui/steps.js ui/import.js ui/pins.js ui/footprint.js ui/advice.js ui/autoroute.js ui/tutorial.js ui/chat.js ui/welcome.js > app.js
+          cat ui/app.js ui/studio.js ui/text.js ui/copper.js ui/pours.js ui/group.js ui/steps.js ui/import.js ui/pins.js ui/footprint.js ui/advice.js ui/autoroute.js ui/simulate.js ui/tutorial.js ui/chat.js ui/welcome.js > app.js
           node --check app.js
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program
+          path: target/release/circuitforge.exe
+          if-no-files-found: error
+          retention-days: 3
+  # The program with the real KiCad and Chrome, in three parts at the same time.
+  workflows:
+    needs: rust
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The same file and checksum as in release.yml.
+      - name: Install KiCad
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = Join-Path $env:RUNNER_TEMP 'kicad.exe'
+          curl.exe --fail --silent --show-error --location --retry 3 --output $file https://github.com/KiCad/kicad-source-mirror/releases/download/10.0.8/kicad-10.0.8-x86_64.exe
+          if ($LASTEXITCODE) { throw 'KiCad was not downloaded' }
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne '5652b9ed52fca4aa63ec2ec61c8bfd4fab4f6a2fbfdb441def2972b0e9b2dfc7') { throw 'Wrong checksum' }
+          $p = Start-Process $file -ArgumentList '/S', '/allusers' -Wait -PassThru
+          if ($p.ExitCode) { throw "Setup failed with $($p.ExitCode)" }
+          $kicad = "$env:ProgramFiles\KiCad\10.0\bin\kicad-cli.exe"
+          & $kicad version
+          if ($LASTEXITCODE) { throw 'KiCad does not start' }
+          "CIRCUITFORGE_KICAD=$kicad" >> $env:GITHUB_ENV
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      # Chrome is part of the image, so Playwright needs no browser of its own.
+      - run: pip install playwright==1.64.1
+      - uses: actions/download-artifact@v4
+        with:
+          name: program
+          path: target/release
+      - run: python tests/run.py --shard ${{ matrix.part }}/3
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs-${{ matrix.part }}
+          path: |
+            .lab/logs
+            .lab/**/*.png
+          include-hidden-files: true
+          retention-days: 7
