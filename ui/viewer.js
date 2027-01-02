@@ -207,10 +207,16 @@ export async function showBoard(bytes, host, fit, signal, views = {}) {
   controls.maxDistance = radius * 18;
 
   // Render on demand; keep animating only while damping settles.
-  let frame = 0;
-  const tick = () => {
+  let frame = 0, before = 0, slow = 0;
+  const tick = (now) => {
     frame = 0;
-    if (controls.update()) request();
+    // Damping takes a number of frames, not a time. Drawn in software, without a
+    // graphics card, it would go on for many seconds. Then go to its end at once.
+    slow = before && now - before > 120 ? slow + 1 : 0;
+    if (slow > 1) controls.enableDamping = false;
+    const moving = controls.update();
+    before = moving ? now : 0;
+    if (moving) request();
     // Silkscreen, mask and copper sit microns apart. Fit the depth range to the
     // model at every distance so the right one is in front.
     const away = camera.position.length();
