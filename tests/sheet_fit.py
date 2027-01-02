@@ -3,6 +3,7 @@ middle, a saved one gets a larger sheet, and the board lies in the middle of its
 
 Usage: python tests/sheet_fit.py [exe]"""
 
+import os
 import re
 import subprocess
 import tempfile
@@ -53,12 +54,12 @@ def outline(s, name):
 
 
 def draw(s, name):
-    from private import _cli
-
+    # private.py sets it for a KiCad in LOCALAPPDATA, CI for its own.
+    kicad = os.environ["CIRCUITFORGE_KICAD"]
     for kind in ("sch", "pcb"):
         extra = [] if kind == "sch" else ["--layers", "F.Cu,F.SilkS,Edge.Cuts", "--mode-single"]
         out = lab / (name + "-" + kind + ("" if kind == "sch" else ".pdf"))
-        subprocess.run([_cli, kind, "export", "svg" if kind == "sch" else "pdf", "-o", out, *extra, s.root / f"{name}.kicad_{kind}"], check=True, capture_output=True)
+        subprocess.run([kicad, kind, "export", "svg" if kind == "sch" else "pdf", "-o", out, *extra, s.root / f"{name}.kicad_{kind}"], check=True, capture_output=True)
 
 
 s = Session(lab, "Fit")

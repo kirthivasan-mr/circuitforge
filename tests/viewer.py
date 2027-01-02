@@ -29,6 +29,12 @@ try:
         errors, paths = [], []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("request", lambda r: paths.append(r.url.split("/")[-1]))
+        # Without a graphics card Chrome draws in software, which is much slower.
+        print("Drawn by", page.evaluate("""() => {
+            const gl = document.createElement('canvas').getContext('webgl2');
+            const info = gl?.getExtension('WEBGL_debug_renderer_info');
+            return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'no WebGL';
+        }"""), flush=True)
         address = server.stdout.readline().strip()
         key = address.split("#")[1]
         page.goto(address)
